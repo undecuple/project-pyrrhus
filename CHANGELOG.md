@@ -7,6 +7,7 @@ port is early and experimental (partly playable): see [RELEASE-CRITERIA.md](docs
 ## [Unreleased]
 
 ### Added
+- **Portable setup:** an optional Windows setup window can be built from source for file checks, build progress and cancellation. The existing scripts handle the build and resume.
 - **Game-file check:** if you pick the folder that holds your disc image instead of the image itself, and it holds exactly one `.iso` and no `PS3_GAME`, the setup and the console ask once and use it (the launcher and RecompLauncher take it and say so in the log). If you pick `dev_hdd0\game` as the update, the folder of your own disc's title id in it is offered the same way.
 - **Game-file check:** the disc, the update and the EBOOT are compared by release (US, Europe, Asia, Japan), and a mismatch is said first in plain words, such as "Your disc is the European version (BCES00081), but this EBOOT is from the US release (BCUS98116)". The messages name your own disc's title id, including the `dev_hdd0\game\<id>` folder, instead of a US example.
 - **Game-file check:** the update message says what the folder holds: an update package (`.pkg`) that is not installed yet, another region's update, or another version (from its `PARAM.SFO`). A picked file that is the encrypted `EBOOT.BIN` gets one line saying the port needs the decrypted `EBOOT.elf`, with a link to [GETTING-FILES.md](docs/GETTING-FILES.md).

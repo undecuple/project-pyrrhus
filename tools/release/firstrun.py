@@ -1,4 +1,5 @@
 #!/usr/bin/env python3
+# SPDX-License-Identifier: MIT
 """First-run build pipeline for the Project Pyrrhus installer and portable zip (Killzone 2 PC port).
 From Project Helghast tools/release/firstrun.py (Project Helghast), adapted to Killzone 2: an SPU lift step from
 tools/spu (spu_step.py), no shader warm-up step (KZ3-only for now; see the release notes).
@@ -2293,10 +2294,55 @@ def main(argv=None, steps=None, out=sys.stdout, ask=input):
                          "for folders only after a FAIL or when c is pressed")
     ap.add_argument("--portable", action="store_true")
     ap.add_argument("--bar", action="store_true")
+    ap.add_argument("--strict-log-dir", action="store_true",
+                    help="require --log-dir inside --root; never fall back to temporary storage")
+    ap.add_argument("--setup-portable", action="store_true",
+                    help="record portable mode and any explicitly supplied setup choices")
+    ap.add_argument("--setup-options", action="store_true", help="read setup options without building")
+    ap.add_argument("--pad-layout", choices=PAD_LAYOUTS)
+    ap.add_argument("--button-prompts", choices=PROMPT_SETS)
+    ap.add_argument("--display-mode", choices=DISPLAY_MODES)
     a = ap.parse_args(argv)
+    root = os.path.abspath(a.root)
+    options = {("controls", "layout"): a.pad_layout, ("controls", "prompts"): a.button_prompts,
+               ("display", "mode"): a.display_mode}
+    changes = {key: value for key, value in options.items() if value is not None}
+    if changes and (not a.setup_portable or a.setup_options):
+        ap.error("setup choices require a --setup-portable build")
+    if a.setup_options:
+        import install_ini
+        path = os.path.join(root, install_ini.NAME)
+        try:
+            current = install_ini.read(path)
+        except install_ini.IniError as exc:
+            print(exc, file=sys.stderr)
+            return 1
+        print(json.dumps({"layout": pad_layout(current.get("controls", "layout"))[0],
+                          "prompts": prompt_set(current.get("controls", "prompts"))[0],
+                          "display": display_mode(current.get("display", "mode"))[0]}), file=out)
+        return 0
     if not a.dump and not a.interactive:
         ap.error("--dump is required (or --interactive)")
-    root = os.path.abspath(a.root)
+    if a.strict_log_dir:
+        log_dir = os.path.abspath(a.log_dir) if a.log_dir else ""
+        try:
+            inside = log_dir and os.path.commonpath([os.path.realpath(root), os.path.realpath(log_dir)]) == os.path.realpath(root)
+        except ValueError:
+            inside = False
+        if not inside or os.path.basename(a.log_name) != a.log_name:
+            ap.error("--strict-log-dir requires a log folder inside --root and a plain log name")
+        if not (would_write if a.dry_run else writable)(log_dir):
+            ap.error("the requested log folder is not writable")
+    if a.setup_portable and (not a.portable or a.interactive):
+        ap.error("--setup-portable requires --portable and a noninteractive run")
+    if a.setup_portable and not a.dry_run:
+        import install_ini
+        changes[("install", "portable")] = "1"
+        try:
+            install_ini.set_values(os.path.join(root, install_ini.NAME), changes)
+        except install_ini.IniError as exc:
+            print(exc, file=sys.stderr)
+            return 1
     notes, quit_early = [], False
     if not a.dry_run:
         notes += relocate_saved(root, os.path.abspath(a.build) if a.build else None)
@@ -2346,6 +2392,8 @@ def main(argv=None, steps=None, out=sys.stdout, ask=input):
     except (OSError, ValueError):
         pass
     log_path, fallback = pick_log(a.log_dir or None, a.log_name, would_write if a.dry_run else None)
+    if a.strict_log_dir and fallback:
+        ap.error("the requested log folder is no longer writable")
     if a.dry_run:
         return dry_run(ctx, steps, log_path, fallback, out)
     rotate(log_path)
