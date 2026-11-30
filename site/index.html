@@ -19,7 +19,7 @@
 <header id="head">
 <div class="logo"><span class="emblem" aria-hidden="true"><svg viewBox="0 0 64 40" focusable="false"><polygon class="e1" points="10,0 34,0 24,40 0,40"/><polygon class="e2" points="40,0 64,0 54,40 30,40"/></svg></span><div class="wm"><p class="tag">Killzone 2 PC port</p><h1>Project<span>Pyrrhus</span></h1></div><span class="sticker">Work in progress</span></div>
 <ul class="util"><li><a href="https://github.com/undecuple/project-pyrrhus">GitHub</a></li><li><a href="https://github.com/undecuple/project-pyrrhus/releases">Releases</a></li><li><a href="https://github.com/undecuple/project-pyrrhus/blob/main/CHANGELOG.md">Changelog</a></li><li><a href="https://github.com/undecuple/project-pyrrhus/issues">Issues</a></li><li><a class="plainlink" href="plain.html">Plain page</a></li></ul>
-<a class="cta-box" href="#install"><b><!-- version -->v0.1.13<!-- /version --></b>pre-release download</a>
+<a class="cta-box" href="#install"><b><!-- version -->v0.1.14<!-- /version --></b>early release download</a>
 </header>
 <div class="frontend">
 <nav id="menu" aria-label="Sections">
@@ -164,6 +164,34 @@
 <h2 id="h-news">News</h2>
 <p class="lede">The newest release notes, newest first.</p>
 <article class="rel">
+<h3>v0.1.14</h3>
+<p class="meta">30 Nov 2026 · release</p>
+<p>- <code>shufb</code> and its <code>ra == rb</code> and hoisted forms took 35.7 % of all process samples as a byte loop; - <code>xr_mask</code>, the quadword byte permutes (<code>rotqby</code> and the rest) and <code>fma</code>/<code>fms</code>/<code>fnms</code> came next. In the contributor&#x27;s scripted runs on an Apple M4 Pro (60 s windows of the first mission) gameplay went from about 5 to 24-27 frames per second. Host test <code>test_spu_neon_coverage.py</code> covers every <code>shufb</code> control byte and every byte-permute shift.</p>
+<ul class="rlist">
+<li><span class="kind">Added</span><strong>Game-file check:</strong> the update message says what the folder holds: an update package (<code>.pkg</code>) that is not installed yet, another region&#x27;s update, or another version (from its <code>PARAM.SFO</code>). A picked file that is the encrypted <code>EBOOT.BIN</code> gets one line saying the port needs the decrypted <code>EBOOT.elf</code>, with a link to <a href="https://github.com/undecuple/project-pyrrhus/blob/main/docs/GETTING-FILES.md">GETTING-FILES.md</a>.</li>
+<li><span class="kind">Added</span><strong>First-run build:</strong> on Windows it now runs with a clean search path (only its own compiler, CMake, Ninja and Python and the Windows folders), so another MinGW or GCC installed on the PC can no longer be picked up by mistake; a folder with letters outside A to Z (such as an accented user name) gets a clear warning in the setup and in the first-run check</li>
+<li><span class="kind">Added</span><strong>Setup:</strong> installs only into an empty or new folder, or over an earlier Project Pyrrhus install; a folder that already holds other files is refused, and the setup and the uninstaller delete their own folders only in a folder that is a Project Pyrrhus install (marked by <code>kz2-owned.txt</code>), so they never delete files they did not put there. They never delete through a folder link (a junction or symbolic link), and an uninstall that keeps your portable saves keeps the folder&#x27;s mark, so you can install into it again</li>
+<li><span class="kind">Added</span><strong>Releases:</strong> from 0.1.14 a release is a full GitHub release (0.1.1 to 0.1.13 were pre-releases); the port is still early and experimental. The portable zip is now named <code>Project-Pyrrhus-&lt;version&gt;-Windows-x64.zip</code> (it was <code>-portable.zip</code>), so launchers can tell which system it is for</li>
+<li><span class="kind">Added</span><strong>First-run build:</strong> with under 8 GiB of free memory when the build starts, its steps run at below-normal priority so the PC stays usable while it compiles; with more, nothing changes. Adapted from Project Vekta</li>
+<li><span class="kind">Added</span><strong>Launcher:</strong> &quot;Make a support package&quot; in the Start menu (or <code>Project Pyrrhus.exe --support-package</code> in a portable folder) writes one zip of the newest logs, up to 10 crash reports, your settings and a few facts about the PC, with your user folders, account name, network server names and the PC&#x27;s name left out, for you to attach to a bug report; nothing is uploaded (<a href="https://github.com/undecuple/project-pyrrhus/blob/main/docs/TROUBLESHOOTING.md#where-the-logs-are-and-what-to-attach-to-an-issue">TROUBLESHOOTING.md</a>). Adapted from Project Vekta</li>
+<li><span class="kind">Added</span><strong>Releases:</strong> each tagged release gets a signed build-provenance statement for the setup program and the portable zip, which anyone can check with <code>gh attestation verify &lt;file&gt; --repo undecuple/project-pyrrhus</code> (adapted from Project Vekta). The workflow step has not run yet; it first runs at the next tag</li>
+<li><span class="kind">Added</span><strong>RecompLauncher:</strong> the portable zip carries a <code>recomplauncher.json</code>, the file the launcher reads to set the game up from your own copy (disc dump or decrypted ISO, the 1.29 update and, if it is not in the update folder, the decrypted EBOOT), start it and show its display, pad layout and button prompt settings; a &quot;Get it on RecompLauncher&quot; badge is in the README. Not yet tried in the launcher itself</li>
+<li><span class="kind">Added</span><strong>README:</strong> badges and section dividers restyled in the site&#x27;s colours; the divider images are drawn by a small generator and checked by a test</li>
+<li><span class="kind">Added</span><strong>Website:</strong> the project page is now a game-style menu (arrow keys, Enter and Esc, or a game pad) with an in-page screenshot viewer (previous and next, swipe, Esc to close); it works without scripts, and a plain page (<code>plain.html</code>) carries the same content. The page&#x27;s only script is its own and uses no network or storage.</li>
+<li><span class="kind">Added</span><strong>Setup and launcher:</strong> a <a href="https://github.com/undecuple/project-pyrrhus/blob/main/docs/TROUBLESHOOTING.md">troubleshooting page</a> organised by what you see (setup or build fails, black screen or nothing on Play, a stop at the menu, a pad not detected, slow or stuttering), with where the logs are and what to attach to an issue; the <a href="https://github.com/undecuple/project-pyrrhus/blob/main/docs/FAQ.md">FAQ</a> now says what installing an update keeps and what it rebuilds, and says that only the DualShock 4 has been hand-tested (other pads are untested).</li>
+<li><span class="kind">Fixed</span><strong>Synchronization:</strong> preserve the recursive attribute when creating a lightweight mutex, return “busy” for a contended nonblocking lock attempt, and reject misaligned cellSync mutexes before touching their memory. Adapted from ps3recomp PR #621 by Max Leiter; covered by host regression tests without game data. No game run was performed for these changes.</li>
+<li><span class="kind">Fixed</span><strong>SPU math on ARM64 (patch 6086):</strong> <code>fma</code>, <code>fms</code> and <code>fnms</code> now flush subnormal results to zero on hosts without SSE4.1, as the Windows build does. A new host test runs all 150 SPU helpers on both paths and found these three the only ones that differed; all now match bit for bit. On builds without SSE4.1 only, the double-precision helpers (<code>dfa</code>, <code>dfs</code>, <code>dfm</code> and the four fused forms) now pick the NaN a result keeps by the x86 rule, step by step in written order, instead of leaving it to the compiler&#x27;s operand order (found by the same test in CI: <code>dfma</code> and <code>dfnma</code> differed when two inputs of a word were NaN); builds with SSE4.1, the Windows build included, compile the same code as before.</li>
+<li><span class="kind">Fixed</span><strong>macOS speed, SPU (patches 7041, 7042):</strong> on Apple ARM64 the SPU helpers that dominated a first-mission profile now run as NEON, bit for bit the same as the Windows build&#x27;s SSE4.1 paths (all 150 helpers, 3,000,000 cases):</li>
+<li><span class="kind">Fixed</span><strong>macOS speed, SPU masks (patch 7044):</strong> the exponent-255 word test every float helper runs now returns at once in the usual case and tests three or four words in one go. It had been the largest single item of the profile.</li>
+<li><span class="kind">Fixed</span><strong>SPU entry gate and fma flush (patch 7045):</strong> every lifted SPU function no longer re-tests five debug switches on entry: once spu_hop_init has read them all off, the gate is one load (on every host; with any of <code>SPU_LS_LOWREAD</code>, <code>SPU_SMC_WATCH</code>, <code>SPU_WWS_PROBE</code> or <code>SPU_LS_WATCH</code> set nothing changes). On ARM64 the <code>fma</code> subnormal flush is three vector instructions instead of four branchy word tests, the same words as before.</li>
+<li><span class="kind">Fixed</span><strong>macOS boot stall (patch 6089):</strong> lightweight condition variables (<code>sys_lwcond</code>) now wait and wake on every host. Their wait and signal used to compile only on Windows: elsewhere a wait returned at once without releasing its mutex, so the game&#x27;s file-streaming threads deadlocked on the first read and the screen stayed black.</li>
+<li><span class="kind">Fixed</span><strong>macOS fonts (patch 6109):</strong> the system fontset now finds <code>fonts/</code> next to the executable on macOS, where there is no <code>/proc/self/exe</code>; the FIOS cache stamp reads the executable path the same way.</li>
+<li><span class="kind">Fixed</span><strong>macOS speed, frame thread (patch 6087):</strong> the frame thread&#x27;s sleep between FIFO passes was a no-op everywhere but Windows, so it spun at the outer loop&#x27;s full rate -- ~35k message pumps a second, each a dispatch to the main queue, and a busy core. It sleeps 4 ms like the Windows build now (<code>nanosleep</code>, which takes waits past one second; host test <code>test_posix_sleep_ms.py</code>): pumps dropped 122x (in the contributor&#x27;s 400 s scripted session, ~280 per 10 s; it was ~34,600).</li>
+<li><span class="kind">Fixed</span><strong>POSIX SPURS kernel wake (patch 7047):</strong> all generation counter accesses are atomic, so a signal can advance the counter while a waiter reads it. Signaling still skips the mutex when no waiter is asleep.</li>
+</ul>
+<p class="more"><a href="https://github.com/undecuple/project-pyrrhus/releases/tag/v0.1.14">Release page<span aria-hidden="true"> &gt;</span></a></p>
+</article>
+<article class="rel">
 <h3>v0.1.13</h3>
 <p class="meta">13 Nov 2026 · pre-release</p>
 <ul class="rlist">
@@ -184,22 +212,6 @@
 </ul>
 <p class="more"><a href="https://github.com/undecuple/project-pyrrhus/releases/tag/v0.1.12">Release page<span aria-hidden="true"> &gt;</span></a></p>
 </article>
-<article class="rel">
-<h3>v0.1.11</h3>
-<p class="meta">5 Nov 2026 · pre-release</p>
-<ul class="rlist">
-<li><span class="kind">Added</span>The European (BCES00081), Asian (BCAS20066) and Japanese (BCJS30032) discs are accepted as untested support, each with the 1.29 update of its own region. The code is the same (the 1.29 EBOOT is identical in all four regions), the disc data differs, and no one has played them through yet. The first-run check says &quot;untested&quot; and goes on (#48).</li>
-<li><span class="kind">Added</span><code>aim_assist_strength</code> in <code>gameplay.ini</code> (0 to 4, default 1 = the game&#x27;s own strength) scales the aim assist&#x27;s slowdown and pull.</li>
-<li><span class="kind">Changed</span>The European, Asian and Japanese discs use their own title id for the update folder, saves and trophies; the log names the disc&#x27;s and the update&#x27;s ids and warns when they differ.</li>
-<li><span class="kind">Changed</span>Trophies are read from the running region&#x27;s update when several regions&#x27; updates are installed.</li>
-<li><span class="kind">Changed</span>A disc of one region with another region&#x27;s update is refused, and the message names both regions; a dump whose game archive belongs to another region&#x27;s disc fails the archive check (A1).</li>
-<li><span class="kind">Changed</span>&quot;Use my RPCS3 install&quot; finds any of the four discs and always pairs it with the update of its own id.</li>
-<li><span class="kind">Changed</span>With a controller and <code>aim_assist = off</code>, the game&#x27;s own stick smoothing stays; only the target help is removed. Mouse look is unchanged.</li>
-<li><span class="kind">Fixed</span>Japanese, Korean and Chinese text is no longer blank: the game&#x27;s system font now includes Noto Sans CJK (OFL), cut to the characters the game uses, with the Japanese, Korean, Simplified, Traditional and Hong Kong letterforms chosen by the game&#x27;s language (the PS3 drew all Han characters in Japanese style).</li>
-<li><span class="kind">Fixed</span>A crash with a stack overflow (0xC00000FD) when the game stopped itself after an internal error: the game now closes with a message and a log line instead (#49). The error that started it is not found yet; the log now records it.</li>
-</ul>
-<p class="more"><a href="https://github.com/undecuple/project-pyrrhus/releases/tag/v0.1.11">Release page<span aria-hidden="true"> &gt;</span></a></p>
-</article>
 <p class="more"><a href="https://github.com/undecuple/project-pyrrhus/blob/main/CHANGELOG.md">The whole changelog<span aria-hidden="true"> &gt;</span></a></p>
 </section>
 <section id="progress" class="sec" aria-labelledby="h-progress">
@@ -208,14 +220,14 @@
 <section id="changelog" class="promo term">
 <h3>Changelog</h3>
 <ul class="clog">
-<li><time datetime="2026-11-13">11-13</time><span><b>0.1.13</b> **Online:** an Online settings window (Start menu &gt; Online settings) to choose Off, a compatible server, or a...</span></li>
-<li><time datetime="2026-11-13">11-13</time><span><b>0.1.13</b> **Performance:** in busy scenes the renderer spends less time checking textures: it now asks Windows which memory...</span></li>
-<li><time datetime="2026-11-13">11-13</time><span><b>0.1.13</b> **Setup and launcher:** when RPCS3 lists Killzone 2 as a decrypted .iso disc image, setup now reads that file, the...</span></li>
-<li><time datetime="2026-11-13">11-13</time><span><b>0.1.13</b> **Setup and launcher:** a native Windows first-run build no longer rejects its freshly generated Lua unwind...</span></li>
-<li><time datetime="2026-11-10">11-10</time><span><b>0.1.12</b> Your EBOOT is now recognised by its SHA-256, else by its program segments, so a correct 1.29 EBOOT made by a tool that...</span></li>
-<li><time datetime="2026-11-10">11-10</time><span><b>0.1.12</b> The setup&#x27;s EBOOT page check could not run since 0.1.11 (a file it needs was not packed with it), so a still-encrypted...</span></li>
-<li><time datetime="2026-11-10">11-10</time><span><b>0.1.12</b> When one of the game&#x27;s scripts hits an error the game is built to recover from, it now recovers as on the PS3 instead...</span></li>
-<li><time datetime="2026-11-05">11-05</time><span><b>0.1.11</b> The European (BCES00081), Asian (BCAS20066) and Japanese (BCJS30032) discs are accepted as untested support, each with...</span></li>
+<li><time datetime="2026-11-30">11-30</time><span><b>0.1.14</b> **Game-file check:** the update message says what the folder holds: an update package (.pkg) that is not installed...</span></li>
+<li><time datetime="2026-11-30">11-30</time><span><b>0.1.14</b> **First-run build:** on Windows it now runs with a clean search path (only its own compiler, CMake, Ninja and Python...</span></li>
+<li><time datetime="2026-11-30">11-30</time><span><b>0.1.14</b> **Setup:** installs only into an empty or new folder, or over an earlier Project Pyrrhus install; a folder that...</span></li>
+<li><time datetime="2026-11-30">11-30</time><span><b>0.1.14</b> **Releases:** from 0.1.14 a release is a full GitHub release (0.1.1 to 0.1.13 were pre-releases); the port is still...</span></li>
+<li><time datetime="2026-11-30">11-30</time><span><b>0.1.14</b> **First-run build:** with under 8 GiB of free memory when the build starts, its steps run at below-normal priority so...</span></li>
+<li><time datetime="2026-11-30">11-30</time><span><b>0.1.14</b> **Launcher:** &quot;Make a support package&quot; in the Start menu (or Project Pyrrhus.exe --support-package in a portable...</span></li>
+<li><time datetime="2026-11-30">11-30</time><span><b>0.1.14</b> **Releases:** each tagged release gets a signed build-provenance statement for the setup program and the portable zip...</span></li>
+<li><time datetime="2026-11-30">11-30</time><span><b>0.1.14</b> **RecompLauncher:** the portable zip carries a recomplauncher.json, the file the launcher reads to set the game up...</span></li>
 </ul>
 <p class="small">Newest first; the full list: <a href="https://github.com/undecuple/project-pyrrhus/blob/main/CHANGELOG.md">CHANGELOG.md</a>.</p>
 </section>
@@ -235,9 +247,9 @@
 <h2 id="h-install">Install</h2>
 <p class="lede">The installer or the portable zip, built on your PC from your own copy.</p>
 <div class="dl">
-<p class="ver"><!-- version --><a href="https://github.com/undecuple/project-pyrrhus/releases/tag/v0.1.13">v0.1.13</a><!-- /version --> <span>pre-release</span></p>
-<p class="small">13 Nov 2026 · partly playable · Windows x64</p>
-<p class="btns"><!-- version --><a class="btn" href="https://github.com/undecuple/project-pyrrhus/releases/tag/v0.1.13">Download v0.1.13</a><!-- /version --><a class="btn alt" href="https://github.com/undecuple/project-pyrrhus/releases">All releases</a></p>
+<p class="ver"><!-- version --><a href="https://github.com/undecuple/project-pyrrhus/releases/tag/v0.1.14">v0.1.14</a><!-- /version --> <span>early release</span></p>
+<p class="small">30 Nov 2026 · partly playable · Windows x64</p>
+<p class="btns"><!-- version --><a class="btn" href="https://github.com/undecuple/project-pyrrhus/releases/tag/v0.1.14">Download v0.1.14</a><!-- /version --><a class="btn alt" href="https://github.com/undecuple/project-pyrrhus/releases">All releases</a></p>
 <p>The release page has the installer (recommended) and the portable zip, each with a .sha256 file, and SHA256SUMS: check your download against them.</p>
 </div>
 <p>The installer and the portable zip check your own disc dump, the 1.29 update and the decrypted EBOOT, then translate and build the game's code on your machine with a bundled compiler, with one progress bar and a full install log. Nothing of the game is shipped or downloaded; a dump folder is read where it is, and the files of a decrypted .iso are copied once into the install folder. What each input must contain: <a href="https://github.com/undecuple/project-pyrrhus/blob/main/docs/GETTING-FILES.md">Getting your files ready</a>.</p>

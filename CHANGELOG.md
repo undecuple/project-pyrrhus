@@ -4,7 +4,7 @@ All notable changes for players, newest first, in the style of [Keep a Changelog
 port is early and experimental (partly playable): see [RELEASE-CRITERIA.md](docs/RELEASE-CRITERIA.md). Versions follow
 `vMAJOR.MINOR.PATCH`; up to `v0.1.13` every release was a GitHub pre-release, from `v0.1.14` they are full releases.
 
-## [Unreleased]
+## [0.1.14] - 2026-11-30 (release)
 
 ### Added
 - **Game-file check:** if you pick the folder that holds your disc image instead of the image itself, and it holds exactly one `.iso` and no `PS3_GAME`, the setup and the console ask once and use it (the launcher and RecompLauncher take it and say so in the log). If you pick `dev_hdd0\game` as the update, the folder of your own disc's title id in it is offered the same way.

@@ -2,7 +2,7 @@
 
 This page takes you from the download to a running game. Each step says what you should see afterwards. If a step fails, go to [TROUBLESHOOTING.md](TROUBLESHOOTING.md).
 
-**Latest release <!-- version -->[v0.1.13](https://github.com/undecuple/project-pyrrhus/releases/tag/v0.1.13)<!-- /version -->.** It is partly playable. The first level can be played with a pad. A scripted run gives about 23 frames per second, and the PS3 gives 30. Hand play is not measured. The rest of the campaign has not been tried. What changed in each version: [CHANGELOG.md](../CHANGELOG.md).
+**Latest release <!-- version -->[v0.1.14](https://github.com/undecuple/project-pyrrhus/releases/tag/v0.1.14)<!-- /version -->.** It is partly playable. The first level can be played with a pad. A scripted run gives about 23 frames per second, and the PS3 gives 30. Hand play is not measured. The rest of the campaign has not been tried. What changed in each version: [CHANGELOG.md](../CHANGELOG.md).
 
 ## What you need
 
