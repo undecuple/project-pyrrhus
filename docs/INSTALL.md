@@ -27,6 +27,11 @@ What each file must contain and what the first-run check prints: [GETTING-FILES.
 
 A worked example with RPCS3 on one drive and the ISO on another, and common questions: [FAQ.md](FAQ.md). You can also build the port yourself: [BUILDING.md](BUILDING.md).
 
+### Optional portable setup window (local preview)
+
+Build the window with `tools/release/portable-setup/build.ps1 -PortableRoot <path>` on Windows. Point the script at a separate extracted portable payload with the matching `firstrun.py` from this source tree. Open `Pyrrhus_CompTool.exe` from the payload root, select your game files, and wait for the checks before building. Use the game launcher to play once the build is ready. The console entry remains available through `run.cmd`.
+
+
 ## After installing
 
 - **Settings.** The first start creates `gameplay.ini` (aim assist, crouch and cover toggle, motion, mouse) with its defaults next to `keybinds.ini`. The folder is `%APPDATA%\Project Pyrrhus`, or, in the portable zip, the folder with `kz2.exe`. An existing file is never changed.

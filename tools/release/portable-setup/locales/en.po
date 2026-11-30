@@ -1,0 +1,138 @@
+# SPDX-License-Identifier: MIT
+msgid ""
+msgstr ""
+"Language: en\n"
+"X-Language-Name: English\n"
+"Content-Type: text/plain; charset=UTF-8\n"
+
+msgid "Build"
+msgstr "Build"
+
+msgid "Build and console"
+msgstr "Build and console"
+
+msgid "Build completed. Open Project Pyrrhus.exe to play."
+msgstr "Build completed. Open Project Pyrrhus.exe to play."
+
+msgid "Build failed. Exit code"
+msgstr "Build failed. Exit code"
+
+msgid "Build stopped. Select Resume to continue."
+msgstr "Build stopped. Select Resume to continue."
+
+msgid "Cancel build"
+msgstr "Cancel build"
+
+msgid "Checking the selected paths…"
+msgstr "Checking the selected paths…"
+
+msgid "Could not check the selected paths."
+msgstr "Could not check the selected paths."
+
+msgid "Current version"
+msgstr "Current version"
+
+msgid "File…"
+msgstr "File…"
+
+msgid "Folder…"
+msgstr "Folder…"
+
+msgid "Game files verified. Ready to build."
+msgstr "Game files verified. Ready to build."
+
+msgid "Game paths"
+msgstr "Game paths"
+
+msgid "ISO…"
+msgstr "ISO…"
+
+msgid "Language"
+msgstr "Language"
+
+msgid "Open log"
+msgstr "Open log"
+
+msgid "Paths saved."
+msgstr "Paths saved."
+
+msgid "Portable setup"
+msgstr "Portable setup"
+
+msgid "Project Pyrrhus setup"
+msgstr "Project Pyrrhus setup"
+
+msgid "Review the selected paths. The log shows the details."
+msgstr "Review the selected paths. The log shows the details."
+
+msgid "Save paths"
+msgstr "Save paths"
+
+msgid "Scroll build output"
+msgstr "Scroll build output"
+
+msgid "Select a folder"
+msgstr "Select a folder"
+
+msgid "Select the disc copy, patch folder and EBOOT.elf."
+msgstr "Select the disc copy, patch folder and EBOOT.elf."
+
+msgid "Setup cannot write through a link:"
+msgstr "Setup cannot write through a link:"
+
+msgid "Starting the build…"
+msgstr "Starting the build…"
+
+msgid "Stopping the build…"
+msgstr "Stopping the build…"
+
+msgid "The build log is not available yet."
+msgstr "The build log is not available yet."
+
+msgid "The patch folder contains PARAM.SFO and USRDIR. EBOOT.elf is usually inside USRDIR."
+msgstr "The patch folder contains PARAM.SFO and USRDIR. EBOOT.elf is usually inside USRDIR."
+
+msgid "Selections"
+msgstr "Selections"
+
+msgid "Controller layout"
+msgstr "Controller layout"
+
+msgid "Original"
+msgstr "Original"
+
+msgid "Modern"
+msgstr "Modern"
+
+msgid "Button prompts"
+msgstr "Button prompts"
+
+msgid "Automatic"
+msgstr "Automatic"
+
+msgid "PS3"
+msgstr "PS3"
+
+msgid "PS4 / PS5"
+msgstr "PS4 / PS5"
+
+msgid "Xbox"
+msgstr "Xbox"
+
+msgid "Keyboard"
+msgstr "Keyboard"
+
+msgid "Display mode"
+msgstr "Display mode"
+
+msgid "Windowed"
+msgstr "Windowed"
+
+msgid "Borderless window"
+msgstr "Borderless window"
+
+msgid "Fullscreen"
+msgstr "Fullscreen"
+
+msgid "Could not read game selections."
+msgstr "Could not read game selections."

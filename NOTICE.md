@@ -5,6 +5,10 @@ source, licence and what was used. Licence texts are in [licenses/](licenses/) a
 and portable zip: `licenses\`). Per-patch credit is also in each header in `port/patches/` (a header names its source
 where there is one). The port's own code is MIT ([LICENSE](LICENSE)).
 
+## Optional portable setup window
+
+The WinForms front end adapts the local Project Helghast setup-window contribution under MIT. It uses the Windows .NET Framework already present on the host. The preview bundles no additional framework or runtime.
+
 ## Toolkit
 
 | Project | Author | Source | Licence | What was used |
