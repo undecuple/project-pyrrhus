@@ -47,7 +47,10 @@ def main():
     mouse_fn = src[src.index("static int kz2_gp_mouse_key"):]
     mouse_fn = mouse_fn[:mouse_fn.index("\n}\n")]
     mouse_keys = set(re.findall(r'ieq\(k, "(\w+)"\)', mouse_fn))
-    rest = src.replace(mouse_fn, "")
+    audio_fn = src[src.index("static int kz2_gp_audio_key"):]          # issue #119: the [audio] section's keys
+    audio_fn = audio_fn[:audio_fn.index("\n}\n")]
+    audio_keys = set(re.findall(r'ieq\(k, "(\w+)"\)', audio_fn))
+    rest = src.replace(mouse_fn, "").replace(audio_fn, "")
     gp_keys = set(re.findall(r'ieq\(k, "(\w+)"\)', rest))
     check(len(mouse_keys) >= 5 and len(gp_keys) >= 4, f"source key lists too short: {mouse_keys} {gp_keys}")
 
@@ -62,9 +65,14 @@ def main():
         kv = parse_ini(text)
         got_g = {k for (s, k) in kv if s == "gameplay"}
         got_m = {k for (s, k) in kv if s == "mouse"}
+        got_a = {k for (s, k) in kv if s == "audio"}
+        check(audio_keys == {"stereo"} and got_a == audio_keys, f"[audio] keys {sorted(got_a)} != runtime {sorted(audio_keys)}")
+        # [audio] stereo is written as auto (the build's default, kz2_gameplay.h KZ2_AUDIO_STEREO_DEFAULT), so a later
+        # change of the default reaches players whose file was written before it
+        check(kv.get(("audio", "stereo")) == "auto" and "c->audio_stereo = -1;" in src, "[audio] stereo default auto")
         check(got_g == gp_keys, f"[gameplay] keys {sorted(got_g)} != runtime {sorted(gp_keys)}")
         check(got_m == mouse_keys, f"[mouse] keys {sorted(got_m)} != runtime {sorted(mouse_keys)}")
-        check(not [k for (s, k) in kv if s not in ("gameplay", "mouse")], "keys outside the two sections")
+        check(not [k for (s, k) in kv if s not in ("gameplay", "mouse", "audio")], "keys outside the three sections")
 
         # defaults equal kz2_gp_defaults
         m = re.search(r"c->aim_assist = KZ2_AIM_(\w+); c->crouch_toggle = (\d); c->cover_toggle = (\d);", src)

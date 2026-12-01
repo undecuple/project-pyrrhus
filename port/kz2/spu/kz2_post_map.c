@@ -20,13 +20,21 @@
  * marked in every frame. KZ2_POST_MAP_OUT=FILE writes the events there as binary records (struct pm_ev, 32 bytes,
  * after a 64-byte header "KZ2PMAP1", count, base) instead of printing them (printing 10^6 lines takes ~20 s).
  * Lines: [pmap-thr] IDX TID wacct=NAME ppu=NAME hook=H ; [pmap] KIND T_US TIDX A B C D E (hex, kinds below).
- * KZ2_POST_MAP_MAX (default 3 000 000) caps the events. The watch is off again before anything is written. */
+ * KZ2_POST_MAP_MAX (default 3 000 000) caps the events. The watch is off again before anything is written.
+ * POSIX (macOS, Linux; runtime 2026-11-30, issue #88): the same map without the watch (the watch switch is
+ * forced to 0: it needs the Windows vectored handler); the clock is CLOCK_MONOTONIC (kz3_wacct_now's there), thread
+ * ids are pthread_self() as patch 1032 names them, the printer is a detached pthread; fault rip offsets stay 0.
+ * The draw engine's surface events come from patch 6114 (kind 4: offset = release site 1 or 2). */
 #include <stdint.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
 #ifdef _WIN32
 #include <windows.h>
+#else
+#include <pthread.h>
+#include <time.h>
+#include <unistd.h>
 #endif
 #include "spu_context.h"
 
@@ -49,7 +57,9 @@ static uint64_t pm_now(void)
     LARGE_INTEGER c; QueryPerformanceCounter(&c);
     return (uint64_t)((double)c.QuadPart * 1e9 / (double)f.QuadPart);
 #else
-    return 0;
+    struct timespec ts;
+    clock_gettime(CLOCK_MONOTONIC, &ts);
+    return (uint64_t)ts.tv_sec * 1000000000ull + (uint64_t)ts.tv_nsec;
 #endif
 }
 extern void (*g_kz3_wtrace)(const char* thr, int kind, uint32_t site, uint64_t t0, uint64_t t1);
@@ -92,7 +102,7 @@ static unsigned long pm_tid(void)
 #ifdef _WIN32
     return GetCurrentThreadId();
 #else
-    return 0;
+    return (unsigned long)pthread_self();
 #endif
 }
 static int pm_thr_index(unsigned long tid)
@@ -272,17 +282,25 @@ static void pm_wtrace(const char* thr, int kind, uint32_t site, uint64_t t0, uin
 
 #ifdef _WIN32
 static DWORD WINAPI pm_thread(LPVOID p)
+#else
+#define Sleep(ms) usleep((useconds_t)(ms) * 1000u)
+static void* pm_thread(void* p)   /* POSIX: the same printer, without the watch */
+#endif
 {
     (void)p;
     while (pm_now() < s_mark_from) Sleep(50);
+#ifdef _WIN32
     /* registered now, so that it runs before main.cpp's vm_commit_veh (added at the guest allocation, after our
      * constructor): that handler would commit, i.e. reopen, the whole 64 KB page and swallow the fault */
     if (s_watch) AddVectoredExceptionHandler(1, pm_veh);
+#endif
     s_prev_wt = g_kz3_wtrace;   /* chained after KZ2_FRAME_TRACE's hook if that is on */
     if (s_prev_wt != pm_wtrace) g_kz3_wtrace = pm_wtrace;
     while (pm_now() < s_to + 300000000ull) Sleep(50);
     s_done = 1;
+#ifdef _WIN32
     pm_unwatch_all();
+#endif
     Sleep(100);
     const long n = s_n < s_max ? s_n : s_max;
     fprintf(stderr, "[pmap] window done: %ld events (%ld dropped), %ld watched pages (%ld arm failures, error %lu), "
@@ -324,7 +342,6 @@ static DWORD WINAPI pm_thread(LPVOID p)
     fprintf(stderr, "[pmap] end\n");
     return 0;
 }
-#endif
 
 __attribute__((constructor)) static void kz2_post_map_init(void)
 {
@@ -353,6 +370,13 @@ __attribute__((constructor)) static void kz2_post_map_init(void)
     g_kz2_pmap_dma = pm_dma;
     g_kz2_pmap_surf = pm_surf;
     CloseHandle(CreateThread(NULL, 0, pm_thread, NULL, 0, NULL));
+#else
+    if (s_watch) fprintf(stderr, "[pmap] KZ2_POST_MAP_WATCH=%u ignored: the watch needs Windows\n", s_watch);
+    s_watch = 0;
+    (void)s_exe;   /* fault offsets: Windows only */
+    g_kz2_pmap_dma = pm_dma;
+    g_kz2_pmap_surf = pm_surf;
+    { pthread_t th; if (pthread_create(&th, NULL, pm_thread, NULL) == 0) pthread_detach(th); }
 #endif
     fprintf(stderr, "[pmap] KZ2_POST_MAP window %.3f-%.3f s, up to %ld events, watch every %u pages (needs KZ3_WAIT_ACCT)\n",
             a, b, s_max, s_watch);

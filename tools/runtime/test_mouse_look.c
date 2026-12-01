@@ -74,6 +74,16 @@ int main(int argc, char** argv)
     CHECK(NEAR(kz2_mouse_pitch(0.2f, 0.1f, -1.0f, 1.0f), 0.3f));
     CHECK(kz2_mouse_pitch(0.9f, 0.5f, -1.0f, 1.0f) == 1.0f && kz2_mouse_pitch(-0.9f, -0.5f, -1.0f, 1.0f) == -1.0f);
     CHECK(NEAR(kz2_mouse_pitch(0.9f, 0.5f, 1.0f, -1.0f), 1.4f) && NEAR(kz2_mouse_pitch(0.9f, 0.5f, NAN, 1.0f), 1.4f));
+    /* issue #124: the mounted gun / follow camera angles: mouse right = yaw down, mouse up = pitch up */
+    {
+        float yaw = 0.5f, pitch = -0.1f, dyaw, dpitch;
+        kz2_mouse_angles(&c, 100, -50, 0, &dyaw, &dpitch);   /* right and up */
+        CHECK(dyaw > 0.0f && dpitch > 0.0f);
+        kz2_mouse_mount_add(&yaw, &pitch, dyaw, dpitch);
+        CHECK(NEAR(yaw, 0.5f - dyaw) && NEAR(pitch, -0.1f + dpitch) && yaw < 0.5f && pitch > -0.1f);
+        kz2_mouse_mount_add(&yaw, &pitch, NAN, NAN);
+        CHECK(NEAR(yaw, 0.5f - dyaw));
+    }
     /* last look device and aim_assist=auto */
     kz2_look_src ls = {0};
     CHECK(kz2_gp_aim_on(&c, ls.mouse) == 1);

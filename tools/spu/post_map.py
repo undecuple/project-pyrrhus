@@ -8,7 +8,9 @@
   3. per output page (post PUTs of >= 512 bytes): who read it after the PUT, until the next write: post GETs
      (chain-internal), other SPU images' GETs, walker texture binds, watch faults by threads without a hook (a CPU
      reader) or by the walker outside a bind;
-  4. the sync timeline of a few frames: user commands, guest sync points, write-backs, the first/last post job, parks.
+  4. the sync timeline of a few frames: user commands, guest sync points, write-backs, the first/last post job, parks;
+  5. stale reads (issue #88): post GETs of a surface the GPU wrote with no write-back since (first GPU write, kind 10,
+     then a GET before any write-back, SPU PUT or watched store of the page).
 
 The DMA events exist only in the sampled frame pairs (KZ2_POST_MAP_EVERY): the page analysis (2, 3) runs per sampled
 window (consecutive frames that have DMA events), each from a clean state; --bin reads KZ2_POST_MAP_OUT's binary file
@@ -237,7 +239,7 @@ def analyse(thr, ev, frames=3, out=sys.stdout):
                 continue
             lab = None
             if k == 14:
-                lab = 'sync-point caller exe+0x%x' % a
+                lab = 'sync-point caller exe+0x%x (draw engine: site %d)' % (a, a)
             elif k == 11:
                 lab = 'write-back 0x%08X %dx%d' % (a, c & 0xFFFF, c >> 16)
             elif k == 10:
@@ -252,8 +254,44 @@ def analyse(thr, ev, frames=3, out=sys.stdout):
                 if seen[key] <= 8:
                     p('    %8.2f %s' % ((t - f0) / 1e3, lab))
         p('    counts: ' + ', '.join('%s %d' % kv for kv in sorted(seen.items())))
+
+    # 5. stale reads (issue #88, runtime 2026-11-30): a post GET (>= MIN bytes) of a page whose last surface event
+    # is a first GPU write (kind 10) with no write-back (11), SPU PUT (2) or watched store (90, write) after it: the SPU
+    # read guest bytes the GPU had not written back. Over the whole stream (a kind 10 is sent once per write-back cycle,
+    # so its state carries across frames).
+    def pages_of(ea, sz):
+        return range(ea >> 12, ((ea + max(sz, 1) - 1) >> 12) + 1)
+    state, stale_jobs, stale_src, stale_frames, clean = {}, collections.Counter(), collections.Counter(), set(), 0
+    for t, k, ti, a, b, c, d, e in ev:
+        if k == 10:
+            for pg in pages_of(a, b):
+                state[pg] = a
+        elif k in (2, 11) or (k == 90 and d == 1):
+            for pg in pages_of(a, b if k != 90 else 1):
+                state.pop(pg, None)
+        elif k == 1:
+            j = job_of(c)
+            if j not in POST or b < MIN:
+                continue
+            src = {state[pg] for pg in pages_of(a, b) if pg in state}
+            if src:
+                stale_jobs[POST[j]] += 1
+                stale_frames.add(bisect.bisect_right(flips, t))
+                for s in src:
+                    stale_src[s] += 1
+            else:
+                clean += 1
+    nst = sum(stale_jobs.values())
+    p('\n5. stale reads: %d post GETs read a surface the GPU wrote with no write-back since (%d clean), in %d frames' % (
+        nst, clean, len(stale_frames)))
+    for j, n in stale_jobs.most_common():
+        p('  %-16s %d' % (j, n))
+    for s, n in stale_src.most_common(8):
+        p('    surface 0x%08X x%d' % (s, n))
     return {'inputs': {k: dict(v) for k, v in wr.items()}, 'outputs': {k: dict(v) for k, v in rd.items()},
-            'other_readers': sum(cpu.values())}
+            'other_readers': sum(cpu.values()),
+            'stale': {'gets': nst, 'clean': clean, 'frames': len(stale_frames), 'by_job': dict(stale_jobs),
+                      'surfaces': {'0x%08X' % s: n for s, n in stale_src.items()}}}
 
 
 def main():

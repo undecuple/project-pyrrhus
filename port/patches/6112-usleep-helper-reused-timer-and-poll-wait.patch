@@ -1,0 +1,362 @@
+KZ2 patch 6112: one sleep helper for sys_timer_usleep, opt-in (PS3_USLEEP_HELPER=1; off by default).
+
+Shared ps3recomp runtime code, written once for the Killzone 2, Killzone 3, Ratchet & Clank and J-Stars ports;
+no title-specific assumption. Licence: MIT (project LICENSE). Credits: the polling detector and its defaults are
+J-Stars port patch 6009 ("lv2 usleep poll really sleeps", which took the recipe from another title's port); the
+reusable per-thread timer and the scoped sub-ms wait follow Killzone 3's resource-easing analysis (RE-06 stage 1,
+RE-14). No RPCS3 code.
+
+Off (the default), sys_timer_usleep runs its old code, unchanged, as the else branch of the helper's gate. On:
+- 1 ms or more: one waitable timer per host thread (CREATE_WAITABLE_TIMER_HIGH_RESOLUTION, a plain one if the host
+  refuses the flag), re-armed with SetWaitableTimerEx, instead of Create + Set + Wait + Close per call.
+- under 1 ms: the QPC + SwitchToThread spin stays, except on a thread selected by PS3_USLEEP_WAIT that is polling
+  (64 back-to-back sub-ms sleeps, USLEEP_STREAK, each starting within USLEEP_GAP_US = 500 of the previous one's end,
+  for longer than USLEEP_AFTER_US = 5000: 6009's detector). Such a call sleeps max(usec, USLEEP_REAL_US = 100) on
+  the timer; USLEEP_TAIL_US (default 0) spins the last part of it. USLEEP_STREAK=0 = every sub-ms sleep of a selected
+  thread waits (KZ3 RE-06 stage 1).
+- PS3_USLEEP_WAIT, default "other": comma list, left to right, last match wins; "all", "none", "main" (guest thread
+  id 1), "other", or a guest thread name substring; '-' excludes. The main thread keeps the spin by default and is
+  opted in by "all" or "main" (a frame limiter polling usleep(50) on the main thread, the Ratchet & Clank case).
+  The RSX FIFO walker is a host thread and never reaches sys_timer_usleep.
+- USLEEP_SPIN=1 forces the helper off (6009's switch).
+The guest sees the same return values and never a shorter sleep; only wake timing and host CPU change.
+Fix over 6009 as carried in J-Stars: its thread state is `static __declspec(thread)`, which MinGW GCC ignores
+("'thread' attribute directive ignored", checked with x86_64-w64-mingw32-gcc), so the streak and the timer handle
+were process-wide there; here they are _Thread_local.
+
+Measured under Proton-GE (tools/runtime/sleep_bench.sh, single thread, no GPU, 2026-11-30, load 1.8-3.2):
+- call cost with a 100 ns due time: per-call create/arm/wait/close 18.0-18.4 us wall, 11.0-11.5 us thread CPU,
+  11.6-12.0 us wineserver CPU; reused timer 4.7-4.8 us wall, 2.5-3.5 us thread, 3.2 us wineserver. Saving ~13 us
+  wall and ~17 us CPU per call (KZ3's threshold was 2 us). Wine accepts the HIGH_RESOLUTION flag; plain and high
+  resolution timers behave the same there.
+- 1-5 ms sleeps: wineserver CPU per call 15-30 us (per call) vs 6-9 us (reused); overshoot p50 69-72 vs 58-62 us.
+- sub-ms: the spin costs 99-101 % of a core for the whole sleep, 0.3 us overshoot. A timer wait costs 20-30 us
+  thread + 22-26 us wineserver CPU per call, and wakes 78-94 us late (p50; p99 134-200 us): for usleep(200) the
+  CPU drops from 200 us to ~50 us per call, for usleep(50) from 50 us to ~35 us while the period grows 2.5x. A
+  60 us tail still overshoots ~30 us; a 100 us tail lands within 2 us (p50) at 200-900 us.
+- the helper itself (cmp run): same cost as the raw reused timer; every helper sleep >= its request.
+Host test: tools/runtime/test_sleep_helper.sh (switch-off plans and the old code as the off branch, selection with
+the main-thread opt-in, the detector, sleeps >= the request). Not yet run in the game: a same-run A/B is pending.
+
+diff --git a/runtime/platform/ps3_usleep.h b/runtime/platform/ps3_usleep.h
+new file mode 100644
+--- /dev/null
++++ b/runtime/platform/ps3_usleep.h
+@@ -0,0 +1,264 @@
++/*
++ * ps3_usleep.h: one sleep helper for sys_timer_usleep (KZ2 patch 6112; written once for the ps3recomp ports:
++ * Killzone 2, Killzone 3, Ratchet & Clank, J-Stars). Opt-in: PS3_USLEEP_HELPER=1 (the compile-time default is
++ * PS3_USLEEP_HELPER_DEFAULT, 0 here). Off, sys_timer_usleep runs its old code unchanged.
++ *
++ * What it changes is only WHEN a sleeping thread wakes and how much CPU the host spends meanwhile; the guest sees the
++ * same return value, never a shorter sleep than it asked for.
++ *
++ *  1. Sleeps of 1 ms or more: one waitable timer per host thread, created once (high resolution where the host has
++ *     it) and re-armed per call, instead of CreateWaitableTimerW + SetWaitableTimer + Wait + CloseHandle per call.
++ *  2. Sleeps under 1 ms keep the QPC + SwitchToThread spin, except on a selected thread that is POLLING: 64 (or
++ *     USLEEP_STREAK) back-to-back sub-ms sleeps, each starting within USLEEP_GAP_US (500) of the previous one's end,
++ *     for longer than USLEEP_AFTER_US (5000). Such a call sleeps max(usec, USLEEP_REAL_US (100)) on the timer, then
++ *     spins the last USLEEP_TAIL_US (0) and in any case up to the requested deadline. Short bursts still spin.
++ *     USLEEP_STREAK=0 makes every sub-ms sleep on a selected thread wait (the KZ3 RE-06 stage 1 shape).
++ *
++ * Thread selection for 2 (PS3_USLEEP_WAIT, default "other"): a comma list read left to right, the last matching
++ * entry wins; nothing matched = keep the spin. Entries: "all", "none", "main" (the primary PPU thread, guest thread
++ * id 1), "other" (every other guest PPU thread), or a substring of the guest thread name (sys_ppu_thread_create's
++ * name); a leading '-' turns an entry into an exclusion. Examples: "other,-snd" (all but main and the sound threads),
++ * "all" (main too: a frame limiter that polls usleep(50) on the main thread, the Ratchet & Clank case), "main",
++ * "snd_stream". The default keeps the main thread spinning, as KZ3's RE-06 asks for latency-critical threads. The
++ * RSX FIFO walker is a host thread and never reaches sys_timer_usleep, so it always keeps its own waits. A thread's
++ * selection is decided at its first sub-ms sleep under the helper and kept (ASSUMPTION: a later
++ * sys_ppu_thread_rename does not need to move a thread between classes).
++ *
++ * USLEEP_SPIN=1 forces the helper off (J-Stars 6009's switch, kept so its runs read the same).
++ *
++ * Credits: the polling detector and its defaults are J-Stars port patch 6009 ("lv2 usleep poll really sleeps",
++ * which took the recipe from another title's port); the per-thread reusable timer and the scoped sub-ms wait follow
++ * Killzone 3's resource-easing analysis RE-06 and RE-14. No RPCS3 code.
++ *
++ * The decision part (configuration, selection, detector, plan) is plain C and runs on any host, so the host test
++ * (tools/runtime/test_sleep_helper.sh) checks it on Linux; the timed part (ps3_usleep_wait_*) is Win32 with a POSIX
++ * stand-in for that test.
++ */
++#ifndef PS3EMU_USLEEP_H
++#define PS3EMU_USLEEP_H
++
++#include <stdint.h>
++#include <stdlib.h>
++#include <string.h>
++
++#ifndef PS3_USLEEP_HELPER_DEFAULT
++#define PS3_USLEEP_HELPER_DEFAULT 0
++#endif
++
++#if defined(_MSC_VER)
++#  define PS3_USLEEP_TLS __declspec(thread)
++#else
++#  define PS3_USLEEP_TLS _Thread_local   /* MinGW GCC ignores __declspec(thread): the state would be process-wide */
++#endif
++
++typedef struct ps3_usleep_cfg {
++    int         on;          /* PS3_USLEEP_HELPER (USLEEP_SPIN=1 forces 0) */
++    int         streak;      /* USLEEP_STREAK, default 64; 0 = no pattern needed */
++    int64_t     gap_us;      /* USLEEP_GAP_US, default 500 */
++    int64_t     after_us;    /* USLEEP_AFTER_US, default 5000 */
++    int64_t     real_us;     /* USLEEP_REAL_US, default 100 */
++    int64_t     tail_us;     /* USLEEP_TAIL_US, default 0 */
++    const char* wait_spec;   /* PS3_USLEEP_WAIT, default "other" */
++} ps3_usleep_cfg;
++
++static inline int64_t ps3_usleep_env_i64(const char* name, int64_t def, int64_t lo, int64_t hi)
++{
++    const char* e = getenv(name);
++    if (!e || !*e) return def;
++    int64_t v = (int64_t)strtoll(e, NULL, 10);
++    return v < lo ? lo : v > hi ? hi : v;
++}
++
++static inline void ps3_usleep_cfg_load(ps3_usleep_cfg* c)
++{
++    const char* e = getenv("PS3_USLEEP_HELPER");
++    c->on = (e && *e) ? (*e != '0') : PS3_USLEEP_HELPER_DEFAULT;
++    e = getenv("USLEEP_SPIN");
++    if (e && *e == '1') c->on = 0;
++    c->streak   = (int)ps3_usleep_env_i64("USLEEP_STREAK", 64, 0, 1 << 20);
++    c->gap_us   = ps3_usleep_env_i64("USLEEP_GAP_US", 500, 0, 1000000);
++    c->after_us = ps3_usleep_env_i64("USLEEP_AFTER_US", 5000, 0, 60000000);
++    c->real_us  = ps3_usleep_env_i64("USLEEP_REAL_US", 100, 0, 999);
++    c->tail_us  = ps3_usleep_env_i64("USLEEP_TAIL_US", 0, 0, 999);
++    e = getenv("PS3_USLEEP_WAIT");
++    c->wait_spec = (e && *e) ? e : "other";
++}
++
++static inline int ps3_usleep_name_has(const char* name, const char* t, size_t n)
++{
++    if (!name || !n) return 0;
++    for (const char* p = name; *p; p++)
++        if (strncmp(p, t, n) == 0) return 1;
++    return 0;
++}
++
++/* 1 = this thread may replace a polling sub-ms spin by a timer wait (see the header comment for the list). */
++static inline int ps3_usleep_select(const char* spec, int is_main, const char* name)
++{
++    int sel = 0;
++    const char* p = spec ? spec : "other";
++    while (*p) {
++        const char* q = p;
++        while (*q && *q != ',') q++;
++        const char* t = p;
++        size_t n = (size_t)(q - p);
++        int neg = 0, hit;
++        if (n && *t == '-') { neg = 1; t++; n--; }
++        if (n == 3 && !memcmp(t, "all", 3))        hit = 1;
++        else if (n == 4 && !memcmp(t, "none", 4)) { hit = 1; neg = !neg; }
++        else if (n == 4 && !memcmp(t, "main", 4))  hit = is_main;
++        else if (n == 5 && !memcmp(t, "other", 5)) hit = !is_main;
++        else                                       hit = ps3_usleep_name_has(name, t, n);
++        if (hit) sel = !neg;
++        p = *q ? q + 1 : q;
++    }
++    return sel;
++}
++
++/* J-Stars 6009's detector, per thread. Times are in counter ticks; gap and after are already in ticks. Only the
++ * sub-ms path calls it and records the end of each sub-ms sleep, as in 6009. */
++typedef struct ps3_usleep_streak {
++    int64_t last_end, streak_start;
++    int     streak;
++} ps3_usleep_streak;
++
++static inline int ps3_usleep_streak_note(ps3_usleep_streak* s, int64_t start, int64_t gap_t, int64_t after_t,
++                                         int min_streak)
++{
++    if (s->last_end && start - s->last_end <= gap_t) {
++        if (++s->streak == 1) s->streak_start = start;
++    } else {
++        s->streak = 0;
++    }
++    if (min_streak <= 0) return 1;
++    return s->streak >= min_streak && start - s->streak_start >= after_t;
++}
++
++enum {
++    PS3_USLEEP_LEGACY = 0,   /* helper off: the caller's old code */
++    PS3_USLEEP_NONE,         /* usec == 0: nothing to do */
++    PS3_USLEEP_SPIN,         /* sub-ms, spin to the deadline (the old sub-ms code) */
++    PS3_USLEEP_WAIT_SUBMS,   /* sub-ms on a selected polling thread: timer wait, then spin to the deadline */
++    PS3_USLEEP_WAIT_LONG     /* 1 ms or more: the thread's reusable timer */
++};
++
++/* What to do for one call. `selected` is ps3_usleep_select's answer for this thread; `start` the call's start tick. */
++static inline int ps3_usleep_plan(const ps3_usleep_cfg* c, ps3_usleep_streak* s, uint64_t usec, int selected,
++                                  int64_t start, int64_t ticks_per_s)
++{
++    if (!c->on) return PS3_USLEEP_LEGACY;
++    if (usec == 0) return PS3_USLEEP_NONE;
++    if (usec >= 1000) return PS3_USLEEP_WAIT_LONG;
++    if (!selected) return PS3_USLEEP_SPIN;
++    return ps3_usleep_streak_note(s, start, c->gap_us * ticks_per_s / 1000000, c->after_us * ticks_per_s / 1000000,
++                                  c->streak)
++               ? PS3_USLEEP_WAIT_SUBMS : PS3_USLEEP_SPIN;
++}
++
++/* ---------------------------------------------------------------------------------------------------------------
++ * Timed part. ps3_usleep_now / ps3_usleep_freq / ps3_usleep_yield are the clock and the spin's yield; the waits
++ * return only once the deadline has passed (a timer that fires early, or not at all, falls back to the spin).
++ * -------------------------------------------------------------------------------------------------------------*/
++#ifdef _WIN32
++#include <windows.h>
++#ifndef CREATE_WAITABLE_TIMER_MANUAL_RESET
++#define CREATE_WAITABLE_TIMER_MANUAL_RESET 0x00000001
++#endif
++#ifndef CREATE_WAITABLE_TIMER_HIGH_RESOLUTION
++#define CREATE_WAITABLE_TIMER_HIGH_RESOLUTION 0x00000002
++#endif
++
++static inline int64_t ps3_usleep_now(void) { LARGE_INTEGER t; QueryPerformanceCounter(&t); return t.QuadPart; }
++static inline int64_t ps3_usleep_freq(void)
++{
++    static int64_t f;
++    if (!f) { LARGE_INTEGER q; QueryPerformanceFrequency(&q); f = q.QuadPart; }
++    return f;
++}
++static inline void ps3_usleep_yield(void) { SwitchToThread(); }
++
++/* The calling thread's timer, created on first use: high resolution if the host takes the flag, else a plain one.
++ * Never closed: one handle per host thread that slept, for the life of the process (the PPU thread table is fixed). */
++static inline HANDLE ps3_usleep_thread_timer(void)
++{
++    static PS3_USLEEP_TLS HANDLE t_timer;
++    static PS3_USLEEP_TLS int    t_tried;
++    if (!t_timer && !t_tried) {
++        t_tried = 1;
++        t_timer = CreateWaitableTimerExW(NULL, NULL,
++                                         CREATE_WAITABLE_TIMER_MANUAL_RESET | CREATE_WAITABLE_TIMER_HIGH_RESOLUTION,
++                                         TIMER_ALL_ACCESS);
++        if (!t_timer)
++            t_timer = CreateWaitableTimerExW(NULL, NULL, CREATE_WAITABLE_TIMER_MANUAL_RESET, TIMER_ALL_ACCESS);
++    }
++    return t_timer;
++}
++
++/* Sleep on the thread's timer for `us` microseconds; 0 if there is no timer (the caller then spins). */
++static inline int ps3_usleep_timer_wait(int64_t us)
++{
++    HANDLE h = ps3_usleep_thread_timer();
++    if (!h || us <= 0) return 0;
++    LARGE_INTEGER due;
++    due.QuadPart = -(LONGLONG)(us * 10);        /* 100 ns units, negative = relative */
++    if (!SetWaitableTimerEx(h, &due, 0, NULL, NULL, NULL, 0)) return 0;
++    /* Bounded like 6009's 5 ms cap: a timer that never fires costs one extra quantum, not a hang. */
++    WaitForSingleObject(h, (DWORD)(us / 1000 + 5));
++    return 1;
++}
++#else
++#include <sched.h>
++#include <time.h>
++/* POSIX stand-in for the host test only: sys_timer_usleep keeps nanosleep off Windows. */
++static inline int64_t ps3_usleep_now(void)
++{
++    struct timespec ts; clock_gettime(CLOCK_MONOTONIC, &ts);
++    return (int64_t)ts.tv_sec * 1000000000LL + ts.tv_nsec;
++}
++static inline int64_t ps3_usleep_freq(void) { return 1000000000LL; }
++static inline void ps3_usleep_yield(void) { sched_yield(); }
++static inline int ps3_usleep_timer_wait(int64_t us)
++{
++    if (us <= 0) return 0;
++    struct timespec ts = { (time_t)(us / 1000000), (long)((us % 1000000) * 1000) };
++    nanosleep(&ts, NULL);
++    return 1;
++}
++#endif
++
++/* The old sub-ms spin's shape: yield at least once, then until the deadline. */
++static inline void ps3_usleep_spin_until(int64_t deadline)
++{
++    do ps3_usleep_yield(); while (ps3_usleep_now() < deadline);
++}
++
++/* PS3_USLEEP_WAIT_LONG: the reusable timer; returns at or after start + usec. */
++static inline void ps3_usleep_wait_long(int64_t start, uint64_t usec)
++{
++    const int64_t f = ps3_usleep_freq();
++    const int64_t deadline = start + (int64_t)((usec * (uint64_t)f) / 1000000ULL);
++    for (int i = 0; i < 4; i++) {
++        const int64_t left_us = (deadline - ps3_usleep_now()) * 1000000 / f;
++        if (left_us <= 0) return;
++        if (!ps3_usleep_timer_wait(left_us)) break;
++    }
++    ps3_usleep_spin_until(deadline);   /* no timer, or it kept firing early: finish on the clock */
++}
++
++/* PS3_USLEEP_WAIT_SUBMS: sleep max(usec, real_us), the last tail_us of it spun; never before start + usec. */
++static inline void ps3_usleep_wait_subms(const ps3_usleep_cfg* c, int64_t start, uint64_t usec)
++{
++    const int64_t f = ps3_usleep_freq();
++    const int64_t want_us = (int64_t)usec > c->real_us ? (int64_t)usec : c->real_us;
++    if (want_us > c->tail_us) ps3_usleep_timer_wait(want_us - c->tail_us);
++    const int64_t end_us = c->tail_us ? want_us : (int64_t)usec;   /* without a tail only the guest's deadline */
++    ps3_usleep_spin_until(start + end_us * f / 1000000);
++}
++
++/* Per-thread state for sys_timer_usleep: selection decided once, the detector. */
++typedef struct ps3_usleep_thread {
++    int               sel;      /* -1 = not decided yet */
++    ps3_usleep_streak streak;
++} ps3_usleep_thread;
++
++#endif /* PS3EMU_USLEEP_H */
+diff --git a/runtime/syscalls/sys_timer.c b/runtime/syscalls/sys_timer.c
+--- a/runtime/syscalls/sys_timer.c
++++ b/runtime/syscalls/sys_timer.c
+@@ -18,6 +18,7 @@
+ #include <mach/mach_time.h>
+ #endif
+ #include "ps3emu/thread_name.h"
++#include "../platform/ps3_usleep.h"   /* KZ2 patch 6112: PS3_USLEEP_HELPER */
+ 
+ /* ---------------------------------------------------------------------------
+  * Globals
+@@ -254,6 +255,41 @@
+         ppu_log_host_chain("usleep1ms"); } }
+ 
+ #ifdef _WIN32
++    /* KZ2 patch 6112 (ps3_usleep.h): PS3_USLEEP_HELPER=1 reuses one timer per thread for sleeps of 1 ms or more and
++     * lets a selected thread that is polling with sub-ms sleeps wait on it instead of spinning (PS3_USLEEP_WAIT).
++     * Off (the default), plan is PS3_USLEEP_LEGACY and the code below it runs as before. */
++    static ps3_usleep_cfg s_usl;
++    static volatile LONG s_usl_init;
++    if (s_usl_init != 2) {
++        if (InterlockedCompareExchange(&s_usl_init, 1, 0) == 0) {
++            ps3_usleep_cfg_load(&s_usl);
++            if (s_usl.on)
++                fprintf(stderr, "[usleep-helper] on: wait=%s streak=%d gap=%lldus after=%lldus real=%lldus tail=%lldus\n",
++                        s_usl.wait_spec, s_usl.streak, (long long)s_usl.gap_us, (long long)s_usl.after_us,
++                        (long long)s_usl.real_us, (long long)s_usl.tail_us);
++            InterlockedExchange(&s_usl_init, 2);
++        } else {
++            while (s_usl_init != 2) SwitchToThread();
++        }
++    }
++    if (s_usl.on) {
++        static PS3_USLEEP_TLS ps3_usleep_thread t_usl = { -1, { 0, 0, 0 } };
++        const int64_t usl_start = ps3_usleep_now();
++        if (usec > 0 && usec < 1000 && t_usl.sel < 0) {
++            extern const char* ppu_thread_name_for_os_tid(unsigned long os_tid);
++            t_usl.sel = ps3_usleep_select(s_usl.wait_spec, ctx->thread_id == 1,
++                                          ppu_thread_name_for_os_tid(GetCurrentThreadId()));
++        }
++        switch (ps3_usleep_plan(&s_usl, &t_usl.streak, usec, t_usl.sel > 0, usl_start, ps3_usleep_freq())) {
++        case PS3_USLEEP_WAIT_LONG:  ps3_usleep_wait_long(usl_start, usec); break;
++        case PS3_USLEEP_WAIT_SUBMS: ps3_usleep_wait_subms(&s_usl, usl_start, usec); break;
++        case PS3_USLEEP_SPIN:
++            ps3_usleep_spin_until(usl_start + (int64_t)((usec * (uint64_t)ps3_usleep_freq()) / 1000000ULL));
++            break;
++        default: break;
++        }
++        if (usec > 0 && usec < 1000) t_usl.streak.last_end = ps3_usleep_now();
++    } else
+     /* Use high-resolution sleep via waitable timer for better precision */
+     if (usec >= 1000) {
+         HANDLE timer = CreateWaitableTimerW(NULL, TRUE, NULL);

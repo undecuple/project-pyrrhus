@@ -1,0 +1,102 @@
+KZ2 patch 6114 (diagnostic, issue #88): KZ2_POST_MAP hooks for the register-file draw engine
+(rsx_draw_engine.c, the macOS/Metal and Vulkan renderer), as patch 7015 gives them for the live-draw walker:
+g_kz2_pmap_surf(kind, ...) with kind 0 = the first GPU write to a colour target or zeta since its last write-back,
+1 = a write-back (guest_read, eng_zdepth_to_guest and patch 6115's batch; the bytes stored), 2 = a texture bind (the
+texture's span), 3 = a flip (0xE944 or a noted 0xFEAD/SetFlip flip), 4 = a guest sync point (patch 6115's call;
+offset = the release site, 1 NV406E 0x6C, 2 NV4097 0x1D70/0x1D74). The pointer (runtime/diag/kz2_pmap_hooks.c, patch
+7015) is null unless KZ2_POST_MAP is set: one load and branch per event, nothing else changes.
+diff --git a/libs/video/rsx_draw_engine.c b/libs/video/rsx_draw_engine.c
+--- a/libs/video/rsx_draw_engine.c
++++ b/libs/video/rsx_draw_engine.c
+@@ -774,6 +774,19 @@
+     }
+ }
+ 
++/* KZ2 patch 6114 (diagnostic, issue #88): KZ2_POST_MAP (port/kz2/spu/kz2_post_map.c) sees this engine's guest-surface
++ * events as patch 7015 lets it see the live-draw walker's: kind 0 = first GPU write since the surface's last
++ * write-back, 1 = write-back (the bytes stored), 2 = texture bind (the texture's w/h; pitch = its span in bytes),
++ * 3 = flip, 4 = guest sync point (offset = the release site: 1 NV406E 0x6C, 2 NV4097 0x1D70/0x1D74). The pointer lives
++ * in runtime/diag/kz2_pmap_hooks.c and is null unless KZ2_POST_MAP is set: one load per event. */
++extern void (*g_kz2_pmap_surf)(int kind, u32 location, u32 offset, u32 w, u32 h, u32 pitch, u32 texel);
++#define ENG_PMAP_ON() __builtin_expect(g_kz2_pmap_surf != 0, 0)
++static void eng_pmap_surface(int kind, const eng_surface* s)
++{
++    const u32 texel = eng_transfer_bpp(s->fmt) ? eng_transfer_bpp(s->fmt) : 4u;
++    g_kz2_pmap_surf(kind, s->location, s->offset, s->w, s->h, s->pitch ? s->pitch : s->w * texel, texel);
++}
++
+ /* The surface holding guest bytes [offset, offset + pitch * h), with the byte
+  * position of `offset` inside its row (*xb) and its row (*y). Only a surface
+  * laid out with the transfer's own pitch qualifies: another pitch puts the
+@@ -901,6 +914,7 @@
+         }
+         memcpy(dst, src + skip, bytes);
+     }
++    if (ENG_PMAP_ON()) g_kz2_pmap_surf(1, location, offset, bytes, h, pitch, 1u);   /* KZ2 patch 6114 */
+ }
+ 
+ void rsx_draw_engine_guest_wrote(u32 location, u32 offset, u32 pitch, u32 w, u32 h)
+@@ -1554,6 +1568,7 @@
+     }
+     z->guest_dirty = 0;
+     eng_textures_touch(z->location, z->offset, z->pitch * h);
++    if (ENG_PMAP_ON()) g_kz2_pmap_surf(1, z->location, z->offset, w, h, z->pitch, bpp);   /* KZ2 patch 6114 */
+     if (eng_coherence_log())
+         fprintf(stderr, "[rsx engine] depth 0x%08X (%s, pitch %u) %ux%u stored to guest memory\n",
+                 z->offset, bpp == 2u ? "Z16" : "Z24S8", z->pitch, w, h);
+@@ -1565,18 +1580,26 @@
+ static void eng_zdepth_wrote(u32 slot, const rsx_dsp_surface* sf)
+ {
+     eng_zdepth* z = &g.zdepths[slot];
++    const int was_dirty = z->guest_dirty;   /* KZ2 patch 6114 */
+     z->depth_serial = ++g.write_serial;
+     z->guest_dirty = 1;
+     z->zfmt = sf->depth_format;
+     z->pitch = sf->zeta_pitch;
+     z->used_w = sf->clip_w ? sf->clip_w : g.width;
+     z->used_h = sf->clip_h ? sf->clip_h : g.height;
++    if (ENG_PMAP_ON() && !was_dirty) {   /* KZ2 patch 6114: the first depth write since the last write-back */
++        const u32 bpp = z->zfmt == 1u ? 2u : 4u;
++        const u32 w = z->used_w < z->w ? z->used_w : z->w, h = z->used_h < z->h ? z->used_h : z->h;
++        g_kz2_pmap_surf(0, z->location, z->offset, w, h, z->pitch ? z->pitch : w * bpp, bpp);
++    }
+ }
+ 
+ static void eng_surfaces_wrote(const u32* targets, u32 n_targets)
+ {
+     const u64 serial = ++g.write_serial;
+     for (u32 i = 0; i < n_targets; i++) {
++        if (ENG_PMAP_ON() && !g.surfaces[targets[i]].guest_dirty)   /* KZ2 patch 6114: first write since write-back */
++            eng_pmap_surface(0, &g.surfaces[targets[i]]);
+         g.surfaces[targets[i]].color_serial = serial;
+         g.surfaces[targets[i]].guest_dirty = 1;
+     }
+@@ -2479,6 +2502,12 @@
+          * program is skipped: resolving it would cost a cache check, and an
+          * aliased surface a store to guest memory, for nothing. */
+         if (!t.enabled || !((tex_used >> u) & 1u)) continue;
++        if (ENG_PMAP_ON()) {   /* KZ2 patch 6114: the bind, with the bytes the texture spans */
++            const u32 span = (t.dimension == 3 && !t.cubemap && t.depth > 1u)
++                ? eng_texture_span_3d(t.format, t.width, t.height, t.depth, t.mipmaps, t.pitch)
++                : eng_texture_span(t.format, t.width, t.height, t.mipmaps, t.pitch, (int)t.cubemap);
++            g_kz2_pmap_surf(2, t.location, t.offset, t.width, t.height, span, t.format);
++        }
+         mask |= 1u << u;
+         eng_decode_sampler(t.filter, t.wrap, t.control0, &samplers[u]);
+         samplers[u].border = eng_border_class(t.format, t.border_color);
+@@ -3386,6 +3415,7 @@
+ static void sink_flip(void* user, const rsx_dispatch* r, u32 arg)
+ {
+     (void)user; (void)r;
++    if (ENG_PMAP_ON()) g_kz2_pmap_surf(3, 0, 0, 0, 0, 0, 0);   /* KZ2 patch 6114 */
+     g.last_flip_buffer = arg & 7u;
+     eng_present(g.last_flip_buffer);
+ }
+@@ -3535,6 +3565,7 @@
+ 
+ void rsx_draw_engine_note_flip(u32 buffer_id)
+ {
++    if (ENG_PMAP_ON()) g_kz2_pmap_surf(3, 0, 0, 0, 0, 0, 0);   /* KZ2 patch 6114 */
+     g.last_flip_buffer = buffer_id & 7u;
+ }
+ 

@@ -1036,6 +1036,7 @@ static void harness_guest_caller(uint32_t opd, uint64_t a0, uint64_t a1,
 extern "C" void kz2_prompts_register(void);   /* kz2_prompts.cpp */
 
 extern "C" void kz2_motion_init(void);   /* kz2_ppu_overrides.cpp */
+extern "C" void kz2_audio_init(void);    /* kz2_ppu_overrides.cpp (issue #119): stereo output, patch 6111 */
 extern "C" const char* kz2_ppu_isa_line(void);   /* patch 6094: lifted PPU flags + exact-fma self-test (ppu_isa_ref.cpp) */
 int main(int argc, char** argv)
 {
@@ -1134,6 +1135,7 @@ int main(int argc, char** argv)
     /* Valves and demolition charges (ENHANCEMENT): gameplay.ini motion = auto|on|off to cellPad (patch 6049)
      * and one "[motion]" line; the hooks are in kz2_ppu_overrides.cpp (kz2_motion.h). */
     kz2_motion_init();
+    kz2_audio_init();   /* issue #119: gameplay.ini [audio] stereo before the game's first audio output query */
 
     if (!alloc_guest_vm()) {
         fprintf(stderr, "ERROR: could not allocate the guest address space\n");

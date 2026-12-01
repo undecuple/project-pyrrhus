@@ -1,0 +1,237 @@
+KZ2 patch 6110 (issue #123, ENHANCEMENT): the mouse wheel as two bindable keys, WheelUp and WheelDown.
+
+Written for Project Pyrrhus; no game code or RPCS3 code used. Licence: MIT (project LICENSE).
+keybinds.ini binds keys to pad inputs and its keys were the Windows virtual-key codes that GetAsyncKeyState reads,
+so the wheel, which has no held state, could not be bound (a player wanted the wheel on triangle, next weapon, as
+RPCS3 allows). Now:
+- pad_mouse.c counts wheel notches from the Raw Input it already registers for mouse look (RI_MOUSE_WHEEL; finer
+  high-resolution steps summed to WHEEL_DELTA), only while the window has the focus, whether or not mouse look is on.
+- pad_mouse.h turns each notch into one press of the bound input: held for at least two pad polls and 50 ms, then
+  released as long, so the game sees each press and each release (one notch = one weapon switch); at most three
+  notches wait per direction.
+- pad_keybinds.h names them WheelUp / WheelDown (also MouseWheelUp/Down, MWheelUp/Down, ScrollUp/Down), with the
+  unassigned codes 0x0E / 0x0F; the Keyboard page shows "Wheel Up" / "Wheel Dn" and can capture a wheel notch;
+  rsx_keycaps.h labels the keycap prompts WHL+ / WHL-. cellPad.c answers the two codes from the pulse state and never
+  passes them to GetAsyncKeyState.
+- Test input: pad_mouse_send_wheel (SendInput MOUSEEVENTF_WHEEL); port/kz2's KZ2_KEY_SCRIPT takes WheelUp/WheelDown.
+Unbound by default (the defaults are unchanged). Host test: tools/runtime/test_mouse_wheel.sh.
+ASSUMPTION: Proton delivers RI_MOUSE_WHEEL in WM_INPUT as Windows does (Wine's raw input reports the wheel); not yet
+run in the game.
+
+diff -u a/libs/input/pad_mouse.h b/libs/input/pad_mouse.h
+--- a/libs/input/pad_mouse.h
++++ b/libs/input/pad_mouse.h
+@@ -82,7 +82,46 @@
+     return any;
+ }
+ 
++/* KZ2 patch 6110 (issue #123, ENHANCEMENT): the mouse wheel as two bindable keys, WheelUp and WheelDown in keybinds.ini
++ * (pad_keybinds.h). A wheel notch is an event, not a held key, so each notch becomes one press of the bound pad input:
++ * held for at least PAD_WHEEL_POLLS pad polls and PAD_WHEEL_HOLD_MS, then released for as long before the next queued
++ * notch, so the game sees every press and every release (one notch = one weapon switch). At most PAD_WHEEL_QUEUE notches
++ * wait per direction (a fast spin does not cycle on for seconds). The codes are Windows virtual-key numbers that are
++ * unassigned (0x0E, 0x0F): the poller answers them from this state and never asks GetAsyncKeyState. Pure, host-tested
++ * (tools/runtime/test_mouse_look.sh). */
++#define PAD_WHEEL_UP_VK    0x0E
++#define PAD_WHEEL_DOWN_VK  0x0F
++#define PAD_WHEEL_DELTA    120     /* one notch (WHEEL_DELTA); finer high-resolution wheel steps are summed to it */
++#define PAD_WHEEL_POLLS    2u
++#define PAD_WHEEL_HOLD_MS  50u
++#define PAD_WHEEL_QUEUE    3
++
++typedef struct { int queued; int state; unsigned polls; unsigned long long t; } PadWheelPulse;   /* state 0 idle, 1 down, 2 gap */
++
++/* One pad poll: add `notches` new notches (>= 0), advance, and return 1 while the key reads as held. */
++static inline int pad_wheel_step(PadWheelPulse* w, int notches, unsigned long long now_ms)
++{
++    if (notches > 0) { w->queued += notches; if (w->queued > PAD_WHEEL_QUEUE) w->queued = PAD_WHEEL_QUEUE; }
++    w->polls++;
++    const int done = w->polls > PAD_WHEEL_POLLS && now_ms - w->t >= PAD_WHEEL_HOLD_MS;
++    if (w->state == 1 && done) { w->state = 2; w->polls = 1; w->t = now_ms; }
++    else if (w->state == 2 && done) w->state = 0;
++    if (w->state == 0 && w->queued > 0) { w->queued--; w->state = 1; w->polls = 1; w->t = now_ms; }
++    return w->state == 1;
++}
++
++/* Signed wheel delta (Raw Input usButtonData) into whole notches: *acc keeps the remainder; *up / *down get the notches. */
++static inline void pad_wheel_notches(int* acc, int delta, int* up, int* down)
++{
++    *acc += delta;
++    while (*acc >= PAD_WHEEL_DELTA) { *acc -= PAD_WHEEL_DELTA; (*up)++; }
++    while (*acc <= -PAD_WHEEL_DELTA) { *acc += PAD_WHEEL_DELTA; (*down)++; }
++}
++
+ /* Runtime side (pad_mouse.c). */
++int  pad_mouse_wheel_take(int* up, int* down);   /* 6110: notches since the last take (window focused only) */
++void pad_mouse_wheel_add(int delta);              /* 6110: test input, a signed wheel delta as Raw Input reports it */
++int  pad_mouse_send_wheel(int notches);           /* 6110: test input through SendInput (MOUSEEVENTF_WHEEL) */
+ void pad_mouse_set_enabled(int on);   /* the game's setting; off = no Raw Input counts, no clip */
+ int  pad_mouse_enabled(void);
+ /* Counts since the last take (the window thread's sum plus pad_mouse_add's); stamps "in play". Returns 1 if any. */
+diff -u a/libs/input/pad_mouse.c b/libs/input/pad_mouse.c
+--- a/libs/input/pad_mouse.c
++++ b/libs/input/pad_mouse.c
+@@ -33,6 +33,35 @@
+     InterlockedExchangeAdd(&s_dy, dy);
+ }
+ 
++/* KZ2 patch 6110: wheel notches (window thread adds, pad poll takes) */
++static volatile LONG s_wheel_up, s_wheel_down;
++static int s_wheel_acc;   /* window thread only */
++
++void pad_mouse_wheel_add(int delta)
++{
++    int up = 0, down = 0;
++    pad_wheel_notches(&s_wheel_acc, delta, &up, &down);
++    if (up) InterlockedExchangeAdd(&s_wheel_up, up);
++    if (down) InterlockedExchangeAdd(&s_wheel_down, down);
++}
++
++int pad_mouse_wheel_take(int* up, int* down)
++{
++    *up = (int)InterlockedExchange(&s_wheel_up, 0);
++    *down = (int)InterlockedExchange(&s_wheel_down, 0);
++    return *up || *down;
++}
++
++int pad_mouse_send_wheel(int notches)
++{
++    INPUT in;
++    memset(&in, 0, sizeof in);
++    in.type = INPUT_MOUSE;
++    in.mi.mouseData = (DWORD)(notches * WHEEL_DELTA);
++    in.mi.dwFlags = MOUSEEVENTF_WHEEL;
++    return SendInput(1, &in, sizeof in) == 1;
++}
++
+ int pad_mouse_send(int dx, int dy)
+ {
+     INPUT in;
+@@ -100,8 +129,13 @@
+     case WM_INPUT: {
+         RAWINPUT ri;
+         UINT sz = sizeof ri;
+-        if (GetRawInputData((HRAWINPUT)lp, RID_INPUT, &ri, &sz, sizeof(RAWINPUTHEADER)) != (UINT)-1 &&
+-            ri.header.dwType == RIM_TYPEMOUSE && !(ri.data.mouse.usFlags & MOUSE_MOVE_ABSOLUTE)) {
++        const int got = GetRawInputData((HRAWINPUT)lp, RID_INPUT, &ri, &sz, sizeof(RAWINPUTHEADER)) != (UINT)-1 &&
++                        ri.header.dwType == RIM_TYPEMOUSE;
++        /* KZ2 patch 6110: wheel notches are keys (keybinds.ini WheelUp / WheelDown); counted whatever the move flag
++         * says and whether or not mouse look is on, only while the window has the focus */
++        if (got && (ri.data.mouse.usButtonFlags & RI_MOUSE_WHEEL) && s_focused)
++            pad_mouse_wheel_add((int)(short)ri.data.mouse.usButtonData);
++        if (got && !(ri.data.mouse.usFlags & MOUSE_MOVE_ABSOLUTE)) {
+             InterlockedIncrement64(&s_raw_events);
+             /* only while in play and focused: motion in menus or another window is not look input */
+             if (s_on && s_focused && in_play() && (ri.data.mouse.lLastX || ri.data.mouse.lLastY))
+@@ -112,7 +146,8 @@
+     }
+     case WM_ACTIVATE:
+         s_focused = LOWORD(wp) != WA_INACTIVE;
+-        if (!s_focused) { InterlockedExchange(&s_dx, 0); InterlockedExchange(&s_dy, 0); }
++        if (!s_focused) { InterlockedExchange(&s_dx, 0); InterlockedExchange(&s_dy, 0);
++                          InterlockedExchange(&s_wheel_up, 0); InterlockedExchange(&s_wheel_down, 0); s_wheel_acc = 0; }
+         apply_clip(hwnd);
+         return 0;
+     case WM_SETFOCUS:   s_focused = 1; apply_clip(hwnd); return 0;
+@@ -146,5 +181,9 @@
+ int  pad_mouse_take(int* dx, int* dy) { *dx = s_dx; *dy = s_dy; s_dx = s_dy = 0; return *dx || *dy; }
+ void pad_mouse_add(int dx, int dy) { s_dx += dx; s_dy += dy; }
+ int  pad_mouse_send(int dx, int dy) { pad_mouse_add(dx, dy); return 1; }
++static int s_wheel_up, s_wheel_down, s_wheel_acc;   /* KZ2 patch 6110 */
++void pad_mouse_wheel_add(int delta) { pad_wheel_notches(&s_wheel_acc, delta, &s_wheel_up, &s_wheel_down); }
++int  pad_mouse_wheel_take(int* up, int* down) { *up = s_wheel_up; *down = s_wheel_down; s_wheel_up = s_wheel_down = 0; return *up || *down; }
++int  pad_mouse_send_wheel(int notches) { pad_mouse_wheel_add(notches * PAD_WHEEL_DELTA); return 1; }
+ 
+ #endif
+diff -u a/libs/input/cellPad.c b/libs/input/cellPad.c
+--- a/libs/input/cellPad.c
++++ b/libs/input/cellPad.c
+@@ -279,9 +279,16 @@
+     printf("[keybinds] %s\n", msg);
+ }
+ 
++/* KZ2 patch 6110 (issue #123): the wheel keys' pulse state, stepped once per keyboard poll (pad_poll_keyboard) */
++#include "pad_mouse.h"
++static PadWheelPulse s_wheel[2];   /* [0] WheelUp, [1] WheelDown */
++static int           s_wheel_held[2];
++
+ static int pad_kb_down_win(void* ctx, int vk)
+ {
+     (void)ctx;
++    if (vk == PAD_WHEEL_UP_VK) return s_wheel_held[0];      /* 6110: never a GetAsyncKeyState code */
++    if (vk == PAD_WHEEL_DOWN_VK) return s_wheel_held[1];
+     /* KZ3 patch 2095: Alt+Enter switches the display mode (rsx_null_backend.c); its Enter is not a pad press */
+     if (vk == 0x0D && (GetAsyncKeyState(0x12) & 0x8000)) return 0;
+     return (GetAsyncKeyState(vk) & 0x8000) != 0;
+@@ -518,6 +525,13 @@
+          * runs and until every key is up afterwards. */
+         int focused = pad_host_window_focused();
+         unsigned long long now = GetTickCount64();
++        {   /* KZ2 patch 6110: wheel notches since the last poll -> one press per notch (pad_mouse.h) */
++            int up = 0, down = 0;
++            (void)pad_mouse_wheel_take(&up, &down);
++            if (!focused) { up = down = 0; memset(s_wheel, 0, sizeof s_wheel); }
++            s_wheel_held[0] = pad_wheel_step(&s_wheel[0], up, now);
++            s_wheel_held[1] = pad_wheel_step(&s_wheel[1], down, now);
++        }
+         int tk = pad_kb_test_key();
+         if (tk > 0 && s_kb_ui.phase == PKB_UI_WAIT && now - s_kb_ui.t_wait >= 700) {
+             if (pad_kb_ui_key(&s_kb_ui, &s_kb, tk)) pad_kb_save();
+diff -u a/libs/input/pad_keybinds.h b/libs/input/pad_keybinds.h
+--- a/libs/input/pad_keybinds.h
++++ b/libs/input/pad_keybinds.h
+@@ -9,7 +9,8 @@
+  *   inputs: up down left right cross circle square triangle l1 r1 l2 r2 l3 r3 start select
+  *           ls_up ls_down ls_left ls_right rs_up rs_down rs_left rs_right  (sticks: any two keys of one stick
+  *           held together give the diagonal, so four keys cover the eight directions)
+- *   keys:   names from pad_kb_keys[] below (A-Z, 0-9, F1-F12, Space, Enter, Escape, ..., Mouse1-Mouse5), case
++ *   keys:   names from pad_kb_keys[] below (A-Z, 0-9, F1-F12, Space, Enter, Escape, ..., Mouse1-Mouse5, WheelUp,
++ *           WheelDown: KZ2 patch 6110, one press of the input per wheel notch, pad_mouse.h), case
+  *           does not matter; "none" (or nothing) = unbound.
+  * '#' or ';' starts a comment; a "[keyboard]" header is optional, other sections are skipped (reserved for later
+  * pages: gamepad remap, mouse look). A line with an unknown input, an unknown key or more than two keys is logged
+@@ -77,6 +78,7 @@
+ /* Windows virtual-key codes. Mouse1-5 = left, right, middle, X1, X2 (GetAsyncKeyState reads them too). */
+ static const PadKbKey pad_kb_keys[] = {
+     { "Mouse1", 0x01 }, { "Mouse2", 0x02 }, { "Mouse3", 0x04 }, { "Mouse4", 0x05 }, { "Mouse5", 0x06 },
++    { "WheelUp", 0x0E }, { "WheelDown", 0x0F },   /* KZ2 patch 6110: unassigned codes = pad_mouse.h PAD_WHEEL_*_VK */
+     { "Backspace", 0x08 }, { "Tab", 0x09 }, { "Enter", 0x0D }, { "Pause", 0x13 }, { "CapsLock", 0x14 },
+     { "Escape", 0x1B }, { "Space", 0x20 }, { "PageUp", 0x21 }, { "PageDown", 0x22 }, { "End", 0x23 },
+     { "Home", 0x24 }, { "Left", 0x25 }, { "Up", 0x26 }, { "Right", 0x27 }, { "Down", 0x28 },
+@@ -169,6 +171,9 @@
+     if (pad_kb_ieq(s, n, "LeftMouse") || pad_kb_ieq(s, n, "MouseLeft")) return 0x01;
+     if (pad_kb_ieq(s, n, "RightMouse") || pad_kb_ieq(s, n, "MouseRight")) return 0x02;
+     if (pad_kb_ieq(s, n, "MiddleMouse") || pad_kb_ieq(s, n, "MouseMiddle")) return 0x04;
++    /* KZ2 patch 6110: the wheel as other games and RPCS3 spell it */
++    if (pad_kb_ieq(s, n, "MouseWheelUp") || pad_kb_ieq(s, n, "MWheelUp") || pad_kb_ieq(s, n, "ScrollUp")) return 0x0E;
++    if (pad_kb_ieq(s, n, "MouseWheelDown") || pad_kb_ieq(s, n, "MWheelDown") || pad_kb_ieq(s, n, "ScrollDown")) return 0x0F;
+     return -1;
+ }
+ 
+@@ -446,6 +451,7 @@
+             "#   Numpad0-Numpad9 NumpadAdd NumpadSubtract NumpadMultiply NumpadDivide NumpadDecimal Semicolon\n"
+             "#   Equals Comma Minus Period Slash Grave LeftBracket RightBracket Backslash Apostrophe\n"
+             "#   Mouse1 (left) Mouse2 (right) Mouse3 (middle) Mouse4 Mouse5\n"
++            "#   WheelUp WheelDown (one press per notch of the mouse wheel)\n"
+             "# Sticks: hold two keys of one stick for a diagonal. A pad plugged in works at the same time.\n"
+             "# The uses listed are those of the Standard controller preset (Options > Controls).\n"
+             "\n[keyboard]\n");
+@@ -624,6 +630,7 @@
+ {
+     static const struct { unsigned char vk; const char* s; } t[] = {
+         { 0x01, "Mouse 1" }, { 0x02, "Mouse 2" }, { 0x04, "Mouse 3" }, { 0x05, "Mouse 4" }, { 0x06, "Mouse 5" },
++        { 0x0E, "Wheel Up" }, { 0x0F, "Wheel Dn" },   /* KZ2 patch 6110 */
+         { 0x08, "Backspace" }, { 0x0D, "Enter" }, { 0x14, "Caps Lock" }, { 0x1B, "Esc" }, { 0x21, "Page Up" },
+         { 0x22, "Page Down" }, { 0x2D, "Insert" }, { 0x2E, "Delete" },
+         { 0x60, "Num 0" }, { 0x61, "Num 1" }, { 0x62, "Num 2" }, { 0x63, "Num 3" }, { 0x64, "Num 4" },
+diff -u a/libs/video/rsx_keycaps.h b/libs/video/rsx_keycaps.h
+--- a/libs/video/rsx_keycaps.h
++++ b/libs/video/rsx_keycaps.h
+@@ -170,6 +170,7 @@
+         { "Comma", "," }, { "Minus", "-" }, { "Period", "." }, { "Slash", "/" }, { "Grave", "`" },
+         { "LeftBracket", "[" }, { "Backslash", "\\" }, { "RightBracket", "]" }, { "Apostrophe", "'" },
+         { "Mouse4", "M4" }, { "Mouse5", "M5" },
++        { "WheelUp", "WHL+" }, { "WheelDown", "WHL-" },   /* KZ2 patch 6110 */
+     };
+     const char* nm = g_kc_src.key_name(vk);
+     out[0] = 0;

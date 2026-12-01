@@ -120,18 +120,20 @@ static int kz2_poststage_should_log(uint32_t* count)
  * vector pass @0x544D18 and the mask-1 SPU jobs HBlur, Upsample, MotionBlur), 2 = depth of field (DoF GPU passes,
  * DepthOfField/DepthToFuzzy jobs), 0x14 bloom, 8 grain, 0x10 ILR/vignette. The field's owner rewrites it, so the bits
  * are cleared at every Render entry. Motion blur is off by default (it doubles moving images at a few frames per
- * second): KZ2_MOTION_BLUR=1 keeps it. Depth of field stays on: KZ2_DOF=0 switches it off (speed option). */
+ * second): KZ2_MOTION_BLUR=1 keeps it. Depth of field stays on: KZ2_DOF=0 switches it off (speed option).
+ * KZ2_POST_CLEAR=<mask> clears further bits. STOP-GAP (public issue #88): on Apple ARM64 every post effect starts off
+ * until the Metal renderer keeps the post jobs' inputs in guest memory (KZ2_DOF=1 and KZ2_POST_CLEAR=0 turn them back
+ * on); the rules and the root-cause plan are in kz2_post_mask.h. */
+#include "kz2_post_mask.h"
 static uint32_t kz2_post_clear_mask(void)
 {
     static int m = -1;
-    if (m < 0) {
-        const char* mb = getenv("KZ2_MOTION_BLUR");
-        const char* dof = getenv("KZ2_DOF");
-        int v = 0;
-        if (!(mb && atoi(mb) != 0)) v |= 0x1;
-        if (dof && *dof && atoi(dof) == 0) v |= 0x2;
-        m = v;
-    }
+    if (m < 0)
+        m = (int)kz2_post_clear_mask_from(
+            getenv("KZ2_MOTION_BLUR"),  /* KZ2_MOTION_BLUR=1 keeps motion blur (off by default). */
+            getenv("KZ2_DOF"),          /* KZ2_DOF=0 turns depth of field off, =1 keeps it (default on; Apple ARM64 starts it off). */
+            getenv("KZ2_POST_CLEAR"),   /* KZ2_POST_CLEAR=<mask> also clears bloom/ILR/grain bits (Apple ARM64: 0x1C). */
+            KZ2_POST_APPLE_ARM64);
     return (uint32_t)m;
 }
 static void kz2_post_effects(uint32_t self)
@@ -141,8 +143,9 @@ static void kz2_post_effects(uint32_t self)
     static int logged;
     if (!logged && (f & 0x1Fu)) {
         logged = 1;
-        fprintf(stderr, "[kz2-post] effects: motion blur %s (KZ2_MOTION_BLUR), depth of field %s (KZ2_DOF); "
-                "Post+0x14 & 0x1F = 0x%X -> 0x%X\n", (clr & 1u) ? "off" : "on", (clr & 2u) ? "off" : "on",
+        fprintf(stderr, "[kz2-post] effects: motion blur %s (KZ2_MOTION_BLUR), depth of field %s (KZ2_DOF), "
+                "clear 0x%X (KZ2_POST_CLEAR%s); Post+0x14 & 0x1F = 0x%X -> 0x%X\n", (clr & 1u) ? "off" : "on",
+                (clr & 2u) ? "off" : "on", clr & 0x1Cu, KZ2_POST_APPLE_ARM64 ? ", Apple ARM64 default 0x1C" : "",
                 f & 0x1Fu, f & 0x1Fu & ~clr);
     }
     if (f & clr) vm_write32(self + 0x14, f & ~clr);
@@ -2133,12 +2136,16 @@ static void kz2_mouse_pre(ppu_context* ctx)
  * Each on-foot look update hands cellPad the button each key's Standard 1 action is on in the live profile map
  * (*(0x011B0540 + 0x240) + 0x64 + 4 * function; kz2_kb_roles), valid 300 ms, so menus, vehicles and mounted guns
  * (no on-foot look update) get the plain buttons back by themselves. One "[keys]" line each time the table changes.
- * Test input KZ2_KEY_SCRIPT="T:KEY:SEC ..." (KEY = Mouse1, Mouse2, a letter or 0xVK): SendInput presses KEY for SEC
- * seconds, T seconds after the first look update or after KZ2_MOUSE_ANCHOR appears (the mouse script's clock). */
+ * Test input KZ2_KEY_SCRIPT="T:KEY:SEC ..." (KEY = Mouse1, Mouse2, WheelUp, WheelDown (one notch at T, patch 6110),
+ * a letter or 0xVK): SendInput presses KEY for SEC seconds, T seconds after the first look update or after KZ2_MOUSE_ANCHOR appears (the mouse script's clock). */
 extern "C" void pad_kb_set_roles(const unsigned short out[16], unsigned valid_ms);   /* cellPad.c (patch 6050) */
 static void kz2_key_send(unsigned vk, int down)
 {
     INPUT in; memset(&in, 0, sizeof in);
+    if (vk == PAD_WHEEL_UP_VK || vk == PAD_WHEEL_DOWN_VK) {   /* patch 6110: one wheel notch on the press, nothing on the release */
+        if (down) pad_mouse_send_wheel(vk == PAD_WHEEL_UP_VK ? 1 : -1);
+        return;
+    }
     if (vk == 1 || vk == 2) {
         in.type = INPUT_MOUSE;
         in.mi.dwFlags = vk == 1 ? (down ? MOUSEEVENTF_LEFTDOWN : MOUSEEVENTF_LEFTUP) : (down ? MOUSEEVENTF_RIGHTDOWN : MOUSEEVENTF_RIGHTUP);
@@ -2179,6 +2186,7 @@ static void kz2_keys_tick(void)
             if (sscanf(e, "%lf:%15[^:]:%lf", &t, name, &sec) >= 2) {
                 unsigned vk = 0;
                 if (!strcmp(name, "Mouse1")) vk = 1; else if (!strcmp(name, "Mouse2")) vk = 2;
+                else if (!strcmp(name, "WheelUp")) vk = PAD_WHEEL_UP_VK; else if (!strcmp(name, "WheelDown")) vk = PAD_WHEEL_DOWN_VK;
                 else if (name[0] && !name[1] && name[0] >= 'A' && name[0] <= 'Z') vk = (unsigned)name[0];
                 else if (!strncmp(name, "0x", 2)) vk = (unsigned)strtoul(name, nullptr, 16);
                 if (vk) { s_ev[s_n].t = t; s_ev[s_n].sec = sec; s_ev[s_n].vk = vk; s_ev[s_n].state = 0; s_n++; }
@@ -2232,6 +2240,80 @@ void func_00173E80(ppu_context* ctx) { kz2_update_look(ctx, func_00173E80__lifte
 void func_0015A7F0(ppu_context* ctx) { kz2_view_setter(ctx, func_0015A7F0__lifted, 0x00174CE8u); }   // @0x0015A7F0 view setter (1.29)
 #endif
 
+/* ---- Mouse look on the mounted guns and the follow camera (issue #124, ENHANCEMENT; 1.29 only) ----------------------
+ * The on-foot hook above serves SoldierJoystickController only; the other two look controllers that read the right
+ * stick ignored the mouse, so the EXO (Maelstra Barrens) and the cruiser's broadside gun (The Cruiser) could only be
+ * aimed with a pad. Both read the stick through GetRightStick @0x81F10(input, &x, &y, ...) with the controller C in
+ * r31 (the RE notes "An earlier change"):
+ *   mounted gun Update @0x101CC0 (vtable 0xF780A0 slot 46), the stick branch at 0x102068, call at 0x1020B0 (lr
+ *     0x1020B4). It then adds x * turn speed (res+0x74 deg/s x pi/180 x 1/15) to the yaw C+0x74 and y * (res+0x88 ...)
+ *     to the pitch C+0x78, wraps both to [-pi, pi], clamps them to the gun's limits (E+0x19C..0x1A8, or res+0x1DC..0x1E8
+ *     in degrees) and stores them through the angle setter @0xA7B60C (C+0x74, C+0x78; vtable +0xB0).
+ *   follow camera @0xBF250 (vtable ref 0xF71D60), call at 0xBF35C (lr 0xBF360), only when the camera has an input
+ *     object. It then integrates a smoothed angle rate into the yaw C+0x190 and pitch C+0x194, wraps them, applies its
+ *     constraints and re-derives both from the resulting direction.
+ * The hook adds the mouse's turn to those absolute angles just before the stick is read, so the game's own wrap,
+ * limits and constraints apply to it exactly as to the stick; the stick path, its dead zone and the aim assist are
+ * untouched. Sensitivity is the on-foot one (kz2_mouse_angles, not zoomed). Taking the counts also keeps the window
+ * thread's "in play" state (pointer clip, counts kept) while on a gun. KZ2_MOUSE_MOUNTED=0 turns it off (default on
+ * while mouse_look is on). Test input: KZ2_MOUSE_MOUNTED_SCRIPT="T:dx,dy[*N] ..." (pad_mouse.h's format; T = seconds
+ * since the first gun or camera update), added to the counts. ASSUMPTION: the EXO's view is this follow camera and the
+ * broadside gun is this mounted gun (the only two other callers of ApplyInputModifier, the RE notes); not yet run. */
+static void kz2_mouse_mounted(ppu_context* ctx, uint32_t yaw_off, uint32_t pitch_off, const char* what)
+{
+    static int s_init, s_on, s_nev, s_log;
+    static PadMouseEv s_ev[PAD_MOUSE_SCRIPT_MAX];
+    static double s_t0, s_last_line;
+    static unsigned s_seen[2];
+    const double now = std::chrono::duration<double>(std::chrono::steady_clock::now().time_since_epoch()).count();
+    const kz2_gameplay_cfg* c = kz2_gameplay_get();
+    if (!s_init) {
+        s_init = 1;
+        s_t0 = now;
+        const char* e = getenv("KZ2_MOUSE_MOUNTED");
+        s_on = !(e && e[0] == '0');
+        int bad = 0;
+        s_nev = pad_mouse_script_parse(getenv("KZ2_MOUSE_MOUNTED_SCRIPT"), s_ev, PAD_MOUSE_SCRIPT_MAX, &bad);
+        s_log = kz2_mouse_env_on("KZ2_MOUSE_LOG");
+        fprintf(stderr, "[mouse] mounted look hook reached (%s): %s; script %d event(s), %d unreadable\n", what,
+                !c->mouse_look ? "mouse look off" : s_on ? "on" : "off (KZ2_MOUSE_MOUNTED=0)", s_nev, bad);
+    }
+    const int k = yaw_off == 0x74u ? 0 : 1;
+    if (!s_seen[k]++) fprintf(stderr, "[mouse] mounted look: first %s update\n", what);
+    if (!c->mouse_look || !s_on) return;
+    int dx = 0, dy = 0;
+    int moved = pad_mouse_take(&dx, &dy);   /* also tells the window thread the game is in play */
+    if (s_nev) {
+        int sdx = 0, sdy = 0;
+        if (pad_mouse_script_due(s_ev, s_nev, now - s_t0, &sdx, &sdy)) { dx += sdx; dy += sdy; moved = dx || dy; }
+    }
+    if (!moved) return;
+    kz2_look_note(&kz2_look, 0.0f, 0.0f, 0.25f, 1);
+    const uint32_t C = (uint32_t)ctx->gpr[31];
+    float dyaw, dpitch;
+    kz2_mouse_angles(c, dx, dy, 0, &dyaw, &dpitch);
+    const float y0 = kz2_gp_f32(C + yaw_off), p0 = kz2_gp_f32(C + pitch_off);
+    float yaw = y0, pitch = p0;
+    kz2_mouse_mount_add(&yaw, &pitch, dyaw, dpitch);
+    uint32_t u;
+    memcpy(&u, &yaw, 4); vm_write32(C + yaw_off, u);
+    memcpy(&u, &pitch, 4); vm_write32(C + pitch_off, u);
+    if (s_log || now - s_last_line >= 1.0) {
+        s_last_line = now;
+        fprintf(stderr, "[mouse] %s C=0x%08X d=%d,%d yaw %.5f->%.5f pitch %.5f->%.5f\n", what, C, dx, dy, y0, yaw, p0, pitch);
+    }
+}
+[[maybe_unused]] static void kz2_right_stick(ppu_context* ctx, void (*lifted)(ppu_context*))
+{
+    const uint32_t lr = (uint32_t)ctx->lr;
+    if (lr == 0x001020B4u) kz2_mouse_mounted(ctx, 0x74u, 0x78u, "mounted gun");          /* @0x101CC0 */
+    else if (lr == 0x000BF360u) kz2_mouse_mounted(ctx, 0x190u, 0x194u, "follow camera");  /* @0xBF250 */
+    lifted(ctx);
+}
+#ifdef PPU_OVERRIDE_00081F10
+void func_00081F10(ppu_context* ctx) { kz2_right_stick(ctx, func_00081F10__lifted); }   // @0x00081F10 GetRightStick (1.29)
+#endif
+
 /* ---- Valves and demolition charges without a motion sensor (ENHANCEMENT; kz2_motion.h has the decode) ----
  * gameplay.ini motion = auto|on|off (KZ2_MOTION). The motion getter @0x000821D0(device r3, &a r4, &b r5, &c r6, &g r7)
  * has three callers: the charge controller (lr 0x00119CFC), the valve controller (lr 0x00127288) and the zoom aim
@@ -2263,6 +2345,20 @@ static std::chrono::steady_clock::time_point kz2_motion_t0 = std::chrono::steady
 static double kz2_motion_t(void)   /* seconds since kz2_motion_init (the "t=" of every [motion] line) */
 {
     return std::chrono::duration<double>(std::chrono::steady_clock::now() - kz2_motion_t0).count();
+}
+/* Issue #119 (D76; ENHANCEMENT): gameplay.ini [audio] stereo / KZ2_AUDIO_STEREO to cellAvconfExt.c (patch 6111) before
+ * the game's first audio output query: 1 = the queries say "stereo TV" and the game mixes for two channels itself;
+ * 0 = 5.1/7.1 and cellAudio folds the game's 5.1 mix down. auto = KZ2_AUDIO_STEREO_DEFAULT (kz2_gameplay.h). */
+extern "C" void ps3_audio_out_set_stereo(int on);   /* cellAvconfExt.c (patch 6111) */
+extern "C" void kz2_audio_init(void)   /* main.cpp, before the game runs */
+{
+    const kz2_gameplay_cfg* c = kz2_gameplay_get();
+    const int on = kz2_gp_audio_stereo(c);
+    ps3_audio_out_set_stereo(on);
+    fprintf(stderr, "[audio] stereo = %s%d (gameplay.ini [audio] stereo, KZ2_AUDIO_STEREO): %s\n",
+            c->audio_stereo < 0 ? "auto = " : "", on,
+            on ? "the game is told the output is stereo and mixes for two channels"
+               : "the game is told 5.1/7.1 and its 5.1 mix is folded down to stereo");
 }
 extern "C" void kz2_motion_init(void)   /* main.cpp, before the game runs */
 {

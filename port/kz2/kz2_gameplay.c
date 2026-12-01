@@ -97,12 +97,42 @@ static int kz2_gp_mouse_key(kz2_gameplay_cfg* c, const char* k, const char* v)
     return 0;
 }
 
+int kz2_gp_parse_stereo(const char* s)
+{
+    if (!s || !*s) return -2;
+    if (ieq(s, "auto")) return -1;
+    const int b = kz2_gp_parse_bool(s);
+    return b < 0 ? -2 : b;
+}
+
+int kz2_gp_apply_audio_env(kz2_gameplay_cfg* c, const char* stereo)
+{
+    if (!stereo || !*stereo) return 0;
+    const int x = kz2_gp_parse_stereo(stereo);
+    if (x < -1) return 1;
+    c->audio_stereo = x;
+    return 0;
+}
+
+int kz2_gp_audio_stereo(const kz2_gameplay_cfg* c)
+{
+    return c->audio_stereo < 0 ? (KZ2_AUDIO_STEREO_DEFAULT ? 1 : 0) : (c->audio_stereo ? 1 : 0);
+}
+
+/* One [audio] key (issue #119); returns 1 for a bad value (the default stays), 0 otherwise (unknown keys are ignored). */
+static int kz2_gp_audio_key(kz2_gameplay_cfg* c, const char* k, const char* v)
+{
+    if (ieq(k, "stereo")) { const int x = kz2_gp_parse_stereo(v); if (x < -1) return 1; c->audio_stereo = x; }
+    return 0;
+}
+
 int kz2_gp_ini_parse(const char* text, kz2_gameplay_cfg* c)
 {
     c->aim_assist = KZ2_AIM_AUTO; c->crouch_toggle = 0; c->cover_toggle = 0;
     c->mouse_look = 1; c->mouse_sens = KZ2_MOUSE_SENS_DEF; c->mouse_zoom = 1.0f; c->mouse_yaw = KZ2_MOUSE_YAW_DEF;
     c->mouse_invert = 0; c->motion = KZ2_MOTION_AUTO; c->dsu_port = 0; c->aim_strength = 1.0f;
-    int bad = 0, in = 0;   /* in: 1 = [gameplay], 2 = [mouse] */
+    c->audio_stereo = -1;
+    int bad = 0, in = 0;   /* in: 1 = [gameplay], 2 = [mouse], 3 = [audio] */
     const char* p = text ? text : "";
     while (*p) {
         char line[160]; size_t n = 0;
@@ -119,7 +149,7 @@ int kz2_gp_ini_parse(const char* text, kz2_gameplay_cfg* c)
             in = 0;
             if (r) { *r = 0; char* nm = s + 1; while (*nm == ' ') nm++; e = nm + strlen(nm);
                      while (e > nm && e[-1] == ' ') *--e = 0;
-                     in = ieq(nm, "gameplay") ? 1 : ieq(nm, "mouse") ? 2 : 0; }
+                     in = ieq(nm, "gameplay") ? 1 : ieq(nm, "mouse") ? 2 : ieq(nm, "audio") ? 3 : 0; }
             continue;
         }
         if (!in) continue;
@@ -130,6 +160,7 @@ int kz2_gp_ini_parse(const char* text, kz2_gameplay_cfg* c)
         e = k + strlen(k); while (e > k && (e[-1] == ' ' || e[-1] == '\t')) *--e = 0;
         while (*v == ' ' || *v == '\t') v++;
         if (in == 2) { bad += kz2_gp_mouse_key(c, k, v); continue; }
+        if (in == 3) { bad += kz2_gp_audio_key(c, k, v); continue; }
         if (ieq(k, "aim_assist")) { const int x = kz2_gp_parse_aim(v); if (x < 0) bad++; else c->aim_assist = x; }
         else if (ieq(k, "crouch_toggle")) { const int x = kz2_gp_parse_bool(v); if (x < 0) bad++; else c->crouch_toggle = x; }
         else if (ieq(k, "cover_toggle")) { const int x = kz2_gp_parse_bool(v); if (x < 0) bad++; else c->cover_toggle = x; }
@@ -178,6 +209,12 @@ float kz2_mouse_rate_for(float dyaw, float turn_deg_s, float dt)
     const float kdt = turn_deg_s * 0.017453292519943295f * dt;
     if (!isfinite(kdt) || fabsf(kdt) < 1e-7f) return 0.0f;
     return dyaw / kdt;
+}
+
+void kz2_mouse_mount_add(float* yaw, float* pitch, float dyaw, float dpitch)
+{
+    if (isfinite(dyaw)) *yaw -= dyaw;
+    if (isfinite(dpitch)) *pitch += dpitch;
 }
 
 float kz2_mouse_pitch(float pitch, float dpitch, float pmin, float pmax)
@@ -339,15 +376,18 @@ const kz2_gameplay_cfg* kz2_gameplay_get(void)
                                             getenv("KZ2_MOUSE_YAW"), getenv("KZ2_MOUSE_INVERT")) +
                      kz2_gp_apply_motion_env(&cfg, getenv("KZ2_MOTION")) +
                      kz2_gp_apply_dsu_env(&cfg, getenv("KZ2_DSU_PORT")) +
-                     kz2_gp_apply_strength_env(&cfg, getenv("KZ2_AIM_ASSIST_STRENGTH"));
+                     kz2_gp_apply_strength_env(&cfg, getenv("KZ2_AIM_ASSIST_STRENGTH")) +
+                     kz2_gp_apply_audio_env(&cfg, getenv("KZ2_AUDIO_STEREO"));
     /* The old switch of patch 4015's stand-in: KZ2_MOTION_STICK=0 (no stand-in) is motion = on when KZ2_MOTION is unset. */
     { const char* m = getenv("KZ2_MOTION"), *o = getenv("KZ2_MOTION_STICK");
       if ((!m || !*m) && o && o[0] == '0') cfg.motion = KZ2_MOTION_ON; }
     static const char* const an[3] = { "auto", "on", "off" };
     fprintf(stderr, "[gameplay] aim_assist %s, crouch_toggle %d, cover_toggle %d, mouse_look %d (sensitivity %.3g x %.4g deg/count,"
-            " zoom x%.3g, invert_y %d), motion %s, dsu_port %d, aim_assist_strength %.3g (gameplay.ini %s; %d bad value(s) ignored)\n",
+            " zoom x%.3g, invert_y %d), motion %s, dsu_port %d, aim_assist_strength %.3g (gameplay.ini %s;"
+            " %d bad value(s) ignored); audio stereo %s%s\n",
             an[cfg.aim_assist], cfg.crouch_toggle, cfg.cover_toggle, cfg.mouse_look, cfg.mouse_sens, cfg.mouse_yaw,
-            cfg.mouse_zoom, cfg.mouse_invert, an[cfg.motion], cfg.dsu_port, cfg.aim_strength, file ? "read" : "not there", bad + benv);
+            cfg.mouse_zoom, cfg.mouse_invert, an[cfg.motion], cfg.dsu_port, cfg.aim_strength, file ? "read" : "not there",
+            bad + benv, cfg.audio_stereo < 0 ? "auto = " : "", kz2_gp_audio_stereo(&cfg) ? "1" : "0");
     done = 1;
     return &cfg;
 }

@@ -1,0 +1,305 @@
+KZ2 patch 6115 (issue #88; design docs/in-progress/design-issue88-2026-11-30.md steps 3, 3a):
+the draw engine's sync-point write-back, PS3RECOMP_ENG_SYNC_WB=1 (default 0: off, nothing changes).
+On the RSX a render target in main memory is guest memory and a semaphore or label release lands after the earlier
+draws' writes. The engine (the Metal default renderer) keeps its targets on the host GPU and stored them into guest
+memory only when the RSX sampled one through a reinterpreting bind or around an NV3089 transfer, so an SPU job that
+DMAs a target after the release (Killzone 2's post chain: depth of field, bloom, ILR, grain) read bytes the RSX never
+wrote. Live draw (D3D12) has had this write-back since patch 2017; this is the engine's:
+- rsx_draw_engine_before_guest_sync(site): every main-memory A8R8G8B8 or FP16 colour target and main-memory zeta with
+  guest_dirty (display buffers excepted) is stored in its own guest layout after one submit_and_wait; the texture cache
+  over those bytes is re-hashed on next use; "[eng-sync-wb]" lines (the first 16 calls and every call that stores a
+  surface not stored before, up to 32 surfaces; else a summary every 1024 calls).
+  guest_read's and eng_zdepth_to_guest's bodies are factored into wait-optional forms; their callers are unchanged.
+- Called at NV406E 0x6C (cellGcmSys.c) and NV4097 0x1D70/0x1D74 (rsx_commands.c) only when live draw is off, before
+  the label word. Both calls are left out of the Windows build (#ifndef _WIN32): no draw-engine backend is built for
+  Windows (Metal is macOS, Vulkan Linux only), so they could never run there, and the walker's Windows code stays as
+  it was.
+- NV4097 site: a release fence before the label write on non-x86 hosts (arm64: the write-back's stores must be visible
+  before the label; the 0x6C site already has one). Left out on x86, where it is a no-op.
+Not yet run on a Mac (host tests: tools/runtime/test_engine_guest_sync.sh).
+diff --git a/libs/video/rsx_draw_engine.c b/libs/video/rsx_draw_engine.c
+--- a/libs/video/rsx_draw_engine.c
++++ b/libs/video/rsx_draw_engine.c
+@@ -869,17 +869,12 @@
+     }
+ }
+ 
+-void rsx_draw_engine_guest_read(u32 location, u32 offset, u32 pitch, u32 w, u32 h)
+-{
+-    if (!g.ready || !g.be->readback || !pitch || !w || !h) return;
+-    u32 xb = 0, y = 0;
+-    const u32 slot = eng_surface_at(location, offset, pitch, &xb, &y);
+-    if (slot == ENG_INVALID) {
+-        if (eng_coherence_log())
+-            fprintf(stderr, "[rsx engine] guest_read %u:0x%08X %ux%u: no surface\n",
+-                    location, offset, w, h);
+-        return;
+-    }
++/* KZ2 patch 6115: guest_read's body for a surface already found (slot; byte xb and row y of `offset` in it), with the
++ * GPU wait optional so that rsx_draw_engine_before_guest_sync waits once for a batch. Returns 1 when every row was
++ * stored. guest_read calls it with wait = 1: the same steps in the same order as before. */
++static int eng_surface_rect_to_guest(u32 slot, u32 location, u32 offset, u32 pitch, u32 xb, u32 y,
++                                     u32 w, u32 h, int wait)
++{
+     const eng_surface* s = &g.surfaces[slot];
+     const u32 bpp = eng_transfer_bpp(s->fmt);
+     /* The transfer counts 32-bit pixels, so w * 4 bytes per row; an FP16
+@@ -891,8 +886,8 @@
+     const u32 x = xb / bpp, skip = xb % bpp;
+     const u32 n = (skip + bytes + bpp - 1u) / bpp;
+     u8* rows = eng_coherence_buffer(n * bpp * h);
+-    if (!rows) return;
+-    g.be->submit_and_wait(g.be->user, RSX_BE_FLUSH_GUEST_REFERENCE);
++    if (!rows) return 0;
++    if (wait) g.be->submit_and_wait(g.be->user, RSX_BE_FLUSH_GUEST_REFERENCE);
+     g.be->readback(g.be->user, s->handle, x, y, n, h, rows, n * bpp);
+     if (eng_coherence_log())
+         fprintf(stderr, "[rsx engine] guest_read %u:0x%08X %ux%u <- surface 0x%08X (%u bpp) at %u,%u:"
+@@ -901,7 +896,7 @@
+     const int rgba = rsx_texture_argb_is_rgba();
+     for (u32 r = 0; r < h; r++) {
+         u8* dst = (u8*)eng_guest_ptr(NULL, location, offset + r * pitch, bytes);
+-        if (!dst) return;
++        if (!dst) return 0;
+         u8* src = rows + (size_t)r * n * bpp;
+         if (bpp == 8u) {
+             /* R,G,B,A halves, each stored big-endian: the layout
+@@ -915,6 +910,21 @@
+         memcpy(dst, src + skip, bytes);
+     }
+     if (ENG_PMAP_ON()) g_kz2_pmap_surf(1, location, offset, bytes, h, pitch, 1u);   /* KZ2 patch 6114 */
++    return 1;
++}
++
++void rsx_draw_engine_guest_read(u32 location, u32 offset, u32 pitch, u32 w, u32 h)
++{
++    if (!g.ready || !g.be->readback || !pitch || !w || !h) return;
++    u32 xb = 0, y = 0;
++    const u32 slot = eng_surface_at(location, offset, pitch, &xb, &y);
++    if (slot == ENG_INVALID) {
++        if (eng_coherence_log())
++            fprintf(stderr, "[rsx engine] guest_read %u:0x%08X %ux%u: no surface\n",
++                    location, offset, w, h);
++        return;
++    }
++    (void)eng_surface_rect_to_guest(slot, location, offset, pitch, xb, y, w, h, 1);   /* KZ2 patch 6115 */
+ }
+ 
+ void rsx_draw_engine_guest_wrote(u32 location, u32 offset, u32 pitch, u32 w, u32 h)
+@@ -1542,7 +1552,9 @@
+  * Z16 as one big-endian 16-bit value, Z24S8 as a big-endian word with the
+  * depth in the top 24 bits. The stencil byte is written as 0: the host depth
+  * target keeps no stencil to copy. Returns 0 when it cannot. */
+-static int eng_zdepth_to_guest(u32 slot)
++/* KZ2 patch 6115: the GPU wait is optional (rsx_draw_engine_before_guest_sync waits once for a batch);
++ * eng_zdepth_to_guest below is the old entry point, with the wait. */
++static int eng_zdepth_store(u32 slot, int wait)
+ {
+     eng_zdepth* z = &g.zdepths[slot];
+     if (!z->guest_dirty) return 1;
+@@ -1557,7 +1569,7 @@
+         s_depth_rows = n;
+         s_depth_cap = w * h;
+     }
+-    g.be->submit_and_wait(g.be->user, RSX_BE_FLUSH_GUEST_REFERENCE);
++    if (wait) g.be->submit_and_wait(g.be->user, RSX_BE_FLUSH_GUEST_REFERENCE);
+     if (g.be->depth_readback(g.be->user, z->handle, 0, 0, w, h, s_depth_rows,
+                              w * (u32)sizeof(float)) != 0)
+         return 0;
+@@ -1573,6 +1585,145 @@
+         fprintf(stderr, "[rsx engine] depth 0x%08X (%s, pitch %u) %ux%u stored to guest memory\n",
+                 z->offset, bpp == 2u ? "Z16" : "Z24S8", z->pitch, w, h);
+     return 1;
++}
++
++static int eng_zdepth_to_guest(u32 slot)
++{
++    return eng_zdepth_store(slot, 1);
++}
++
++/* KZ2 patch 6115 (issue #88): the engine's sync-point write-back, PS3RECOMP_ENG_SYNC_WB=1 (default 0: off).
++ * On the RSX a render target in main memory is guest memory, and a semaphore or label release (NV406E 0x6C, NV4097
++ * 0x1D70/0x1D74) lands only after the earlier draws' writes are there; whoever waits for the label (the PPU, or an SPU
++ * job it starts: Killzone 2's post chain DMAs its 640x360 and 320x180 targets) reads those bytes. The engine keeps
++ * them on the host GPU and stored them back only when the RSX itself sampled a surface through a reinterpreting bind,
++ * or around an NV3089 transfer; an SPU DMA never caused a copy, so the post jobs read bytes the RSX never wrote.
++ * The walker calls this at both release sites, before the label word, when live draw (which has patch 2017's own
++ * write-back) is off: every colour target in main memory (A8R8G8B8 or FP16) and every main-memory zeta written since
++ * its last copy is stored into guest memory in its own layout (as guest_read and eng_zdepth_to_guest store them),
++ * with one GPU wait for the whole batch; the cached textures over those bytes are re-hashed on their next use.
++ * Local-memory targets stay on the GPU (patch 2017's rule: on D3D12 their write-back fed nobody and cost ~60 ms a
++ * frame), and display buffers are left to the flip. Returns the number of surfaces stored.
++ * ASSUMPTION (as patch 2017; design open question 4): no guest store to a target's bytes after its last GPU write
++ * needs keeping (true for KZ2's chain, which never writes S640 and writes S320 only after the release). */
++static int s_eng_sync_wb = -1;
++static int eng_sync_wb_on(void)
++{
++    if (s_eng_sync_wb < 0) {
++        const char* e = getenv("PS3RECOMP_ENG_SYNC_WB");
++        s_eng_sync_wb = (e && *e && strcmp(e, "0") != 0) ? 1 : 0;
++    }
++    return s_eng_sync_wb;
++}
++
++static int eng_is_display_buffer(u32 location, u32 offset)
++{
++    for (u32 i = 0; i < 8u; i++)
++        if (g.display_buffers[i].valid && g.display_buffers[i].location == location &&
++            g.display_buffers[i].offset == offset)
++            return 1;
++    return 0;
++}
++
++/* Microseconds for the log line. 0 on Windows, where no engine backend is built (Metal: macOS; Vulkan: Linux). */
++static unsigned long long eng_sync_now_us(void)
++{
++#ifdef _WIN32
++    return 0;
++#else
++    struct timespec ts;
++    clock_gettime(CLOCK_MONOTONIC, &ts);
++    return (unsigned long long)ts.tv_sec * 1000000ull + (unsigned long long)ts.tv_nsec / 1000ull;
++#endif
++}
++
++/* Pixels of a stored surface with any non-zero byte, read from guest memory (log lines only). */
++static u32 eng_sync_nonzero(u32 location, u32 offset, u32 pitch, u32 row_bytes, u32 h, u32 bpp)
++{
++    u32 k = 0;
++    for (u32 r = 0; r < h; r++) {
++        const u8* p = eng_guest_ptr(NULL, location, offset + r * pitch, row_bytes);
++        if (!p) break;
++        for (u32 c = 0; c + bpp <= row_bytes; c += bpp) {
++            u8 any = 0;
++            for (u32 b = 0; b < bpp; b++) any |= p[c + b];
++            k += any != 0;
++        }
++    }
++    return k;
++}
++
++u32 rsx_draw_engine_before_guest_sync(u32 site)
++{
++    if (ENG_PMAP_ON()) g_kz2_pmap_surf(4, 0, site, 0, 0, 0, 0);   /* KZ2 patch 6114: a guest sync point */
++    if (!g.ready || !eng_sync_wb_on()) return 0;
++    u32 cs[ENG_MAX_SURFACES], zs[ENG_MAX_ZDEPTHS], nc = 0, nz = 0;
++    if (g.be->readback)
++        for (u32 i = 0; i < g.n_surfaces; i++) {
++            const eng_surface* s = &g.surfaces[i];
++            const u32 bpp = eng_transfer_bpp(s->fmt);
++            if (!s->handle || !s->guest_dirty || s->location != RSX_LOCATION_MAIN || !bpp || !s->w || !s->h ||
++                s->pitch < s->w * bpp || eng_is_display_buffer(s->location, s->offset))
++                continue;
++            cs[nc++] = i;
++        }
++    if (g.be->depth_readback)
++        for (u32 i = 0; i < g.n_zdepths; i++) {
++            const eng_zdepth* z = &g.zdepths[i];
++            if (z->handle && z->guest_dirty && z->location == RSX_LOCATION_MAIN &&
++                !eng_is_display_buffer(z->location, z->offset))
++                zs[nz++] = i;
++        }
++    if (!nc && !nz) return 0;   /* nothing new on the GPU: no wait */
++    static u32 calls, logs, seen[32], n_seen;
++    static unsigned long long total_us, total_stored;
++    /* A line for the first 16 calls, and for any call that stores a surface not stored before (up to 32 of them), so
++     * a title's later targets are named too, not only its menu's. */
++    int fresh = 0;
++    for (u32 k = 0; k < nc + nz; k++) {
++        const u32 off = k < nc ? g.surfaces[cs[k]].offset : g.zdepths[zs[k - nc]].offset;
++        u32 j = 0;
++        while (j < n_seen && seen[j] != off) j++;
++        if (j == n_seen && n_seen < 32u) { seen[n_seen++] = off; fresh = 1; }
++    }
++    const int log = PS3_LOG_FIRST(logs, 16) || fresh;
++    char where[160];
++    size_t wl = 0;
++    where[0] = 0;
++    const unsigned long long t0 = eng_sync_now_us();
++    g.be->submit_and_wait(g.be->user, RSX_BE_FLUSH_GUEST_REFERENCE);   /* one wait for the batch */
++    u32 done = 0, nonzero = 0;
++    for (u32 k = 0; k < nc; k++) {
++        eng_surface* s = &g.surfaces[cs[k]];
++        const u32 bpp = eng_transfer_bpp(s->fmt);
++        if (!eng_surface_rect_to_guest(cs[k], s->location, s->offset, s->pitch, 0, 0, s->w * bpp / 4u, s->h, 0))
++            continue;
++        s->guest_dirty = 0;
++        eng_textures_touch(s->location, s->offset, s->pitch * s->h);
++        done++;
++        if (log) {
++            nonzero += eng_sync_nonzero(s->location, s->offset, s->pitch, s->w * bpp, s->h, bpp);
++            if (wl + 40 < sizeof where)
++                wl += (size_t)snprintf(where + wl, sizeof where - wl, " 0x%08X(%ux%u%s)", s->offset, s->w, s->h,
++                                       bpp == 8u ? " fp16" : "");
++        }
++    }
++    for (u32 k = 0; k < nz; k++) {
++        const u32 off = g.zdepths[zs[k]].offset;
++        if (!eng_zdepth_store(zs[k], 0)) continue;
++        done++;
++        if (log && wl + 40 < sizeof where)
++            wl += (size_t)snprintf(where + wl, sizeof where - wl, " 0x%08X(zeta)", off);
++    }
++    const unsigned long long us = eng_sync_now_us() - t0;
++    calls++; total_us += us; total_stored += done;
++    if (log)
++        fprintf(stderr, "[eng-sync-wb] site %u: %u of %u surface(s) stored in %llu us, %u non-zero colour pixels:%s\n",
++                site, done, nc + nz, us, nonzero, where);
++    else if ((calls & 1023u) == 0)
++        fprintf(stderr, "[eng-sync-wb] %u write-back calls, %llu surfaces stored, mean %.1f us per call\n",
++                calls, total_stored, (double)total_us / (double)calls);
++    return done;
+ }
+ 
+ /* A depth write or clear through the current zeta, recorded with what the
+diff --git a/libs/video/rsx_draw_engine.h b/libs/video/rsx_draw_engine.h
+--- a/libs/video/rsx_draw_engine.h
++++ b/libs/video/rsx_draw_engine.h
+@@ -359,6 +359,12 @@
+ void rsx_draw_engine_guest_read(u32 location, u32 offset, u32 pitch, u32 w, u32 h);
+ void rsx_draw_engine_guest_wrote(u32 location, u32 offset, u32 pitch, u32 w, u32 h);
+ 
++/* KZ2 patch 6115: a semaphore or label release is about to land (site 1 = NV406E 0x6C, 2 = NV4097 0x1D70/0x1D74).
++ * With PS3RECOMP_ENG_SYNC_WB=1 (default 0) every main-memory colour target (A8R8G8B8, FP16) and zeta the GPU wrote
++ * since its last copy is stored into guest memory first, with one GPU wait, as the RSX's writes are in memory before
++ * its release. Returns the number of surfaces stored; 0 and no GPU work when none is dirty or the switch is off. */
++u32 rsx_draw_engine_before_guest_sync(u32 site);
++
+ /* --- test hooks ---------------------------------------------------------- */
+ 
+ /* Draws that ran the guest's OWN programs in the last presented frame. A draw
+diff --git a/libs/video/cellGcmSys.c b/libs/video/cellGcmSys.c
+--- a/libs/video/cellGcmSys.c
++++ b/libs/video/cellGcmSys.c
+@@ -3866,6 +3866,10 @@
+                     else if (m == 0x6Cu) {
+                         if (rsx_live_draw_enabled()) { extern volatile int g_ld_rb_site; g_ld_rb_site = 2;   /* KZ2 patch 6102 */
+                             rsx_live_draw_before_guest_sync(); g_ld_rb_site = 0; }   /* patch 2017: RSX output in main memory first */
++#ifndef _WIN32   /* no draw-engine backend is built for Windows (Metal: macOS, Vulkan: Linux) */
++                        else if (rsx_draw_engine_enabled())   /* KZ2 patch 6115: the same for the draw engine (issue #88) */
++                            rsx_draw_engine_before_guest_sync(1);
++#endif
+                         /* The RSX has fetched past a RELEASE before its
+                          * semaphore write lands, so a guest that sees the
+                          * label must also see `get` past the command. `get`
+diff --git a/libs/video/rsx_commands.c b/libs/video/rsx_commands.c
+--- a/libs/video/rsx_commands.c
++++ b/libs/video/rsx_commands.c
+@@ -540,6 +540,17 @@
+         extern int rsx_live_draw_enabled(void);
+         if (rsx_live_draw_enabled()) { extern volatile int g_ld_rb_site; g_ld_rb_site = 2;   /* KZ2 patch 6102 */
+             rsx_live_draw_before_guest_sync(); g_ld_rb_site = 0; }
++#ifndef _WIN32   /* KZ2 patch 6115 (issue #88); no draw-engine backend is built for Windows (Metal: macOS, Vulkan: Linux) */
++        else { extern int rsx_draw_engine_enabled(void); extern u32 rsx_draw_engine_before_guest_sync(u32 site);
++            if (rsx_draw_engine_enabled() && rsx_draw_engine_before_guest_sync(2)) {
++#if !defined(__x86_64__) && !defined(__i386__)
++                /* The write-back's stores must be visible before the label word below, as the NV406E 0x6C release
++                 * already orders them. Only after a write-back (switch on), so the default path is unchanged; a
++                 * no-op on x86 (TSO), a dmb ish on arm64. */
++                __atomic_thread_fence(__ATOMIC_RELEASE);
++#endif
++            } }
++#endif
+       }
+       if ((method == 0x1D70 || method == 0x1D74) && s_sem_ctx == 0xFEED0001u) {
+         extern void vm_write32(uint32_t a, uint32_t v);

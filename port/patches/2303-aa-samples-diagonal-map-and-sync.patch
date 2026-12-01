@@ -1,0 +1,331 @@
+gcm/live-draw: rsx_aa_samples.h, the pure part of 2x MSAA on the RSX's diagonal (issue #120): sample positions, the
+guest's memory order of the samples, the map between a host 2-sample target and that layout, a CPU reference
+rasteriser and the sync state machine between the two forms of one surface. No caller in this patch; patch 6113 uses it
+behind LD_AA_DIAG2 (default off).
+
+Purpose (issue #120, step 2 of docs/in-progress/design-issue120-2026-11-30.md): Killzone 2 draws its scene into
+DIAGONAL_CENTERED_2 targets and resolves them itself. Live-draw keeps such a target at its sample size and rasterises
+into it as a 1-sample image, so the two samples of a pixel are a horizontal pair at mid-height and a near-horizontal
+edge cannot be smoothed by the game's resolve. Drawing into a host 2-sample target and converting to the guest's
+layout fixes the cause; the index arithmetic, the scale composition and the bookkeeping are kept here, pure and
+host-tested, so the renderer only calls them.
+
+Change: libs/video/rsx_aa_samples.h (new, pure C99 and C++, includes only <stdint.h> and rsx_internal_scale.h, no
+platform, graphics API or game code, so a Metal or other port can take it unchanged):
+- the mode table: antialias 3 = 2 samples on a 2x1 memory grid at the host's standard positions (+4,+4)/16 and
+  (-4,-4)/16; modes 4 and 5 tabled, unused;
+- the cell order k -> (k % gx, k / gx) and the index expressions RSX_AA_FWD / RSX_AA_INV_P / RSX_AA_INV_C as macros,
+  so the renderer's shaders are generated from the same text (RSX_AA_XSTR);
+- rsx_aa_layout_make / rsx_aa_to_layout / rsx_aa_from_layout: the same map computed through rsx_internal_scale.h's
+  checked functions, with refusal statuses (no grid, an odd sample extent, a bad factor, overflow); at internal scale
+  s the map keeps each physical sub-column (pixel s*x + sub, cell c -> column s*(g*x + c) + sub);
+- rsx_aa_ref_covers: integer edge functions on the 1/256 grid with D3D's top-left rule;
+- rsx_aa_sync_step: states SAME / MS_NEWER / LAYOUT_NEWER, twelve events, the conversion to record before each.
+
+ASSUMPTION (open, issue #120): which sample sits in which memory column (the diagonal's direction). The RSX's is not
+known from hardware; this follows RPCS3's ColorResolvePass / ColorUnresolvePass convention (sample index = cell x +
+cell y * grid x; read, not copied) with the host's standard positions. Only a PS3 capture settles it.
+
+Verified: tools/runtime/test_aa_samples.sh (host; C99 and C++): positions, cell order, bijection and round trip at
+scales 1-3 per axis, macros equal to the checked map, refusals, the top-left rule, the defect regression (a horizontal
+pair half-covers 1 of 64 pixels along a near-horizontal edge, the diagonal 48), and every event sequence up to length 6
+(3,257,436) against a last-writer oracle; four mutations (swapped cells, swapped positions, the scale term dropped, no
+unresolve before a write-back) each fail their named check. Written for this port.
+
+diff -ruN a/libs/video/rsx_aa_samples.h b/libs/video/rsx_aa_samples.h
+--- a/libs/video/rsx_aa_samples.h	1969-12-31 16:00:00.000000000 -0800
++++ b/libs/video/rsx_aa_samples.h	2026-11-30 18:00:00.000000000 -0600
+@@ -0,0 +1,293 @@
++/* Antialiased render targets held as host multisample targets: sample positions, the guest's memory layout of the
++ * samples, the map between the two, a CPU reference rasteriser and the bookkeeping between the two forms of one
++ * surface (issue #120).
++ *
++ * The RSX stores an antialiased colour or depth surface with the samples of a pixel side by side in memory: for
++ * DIAGONAL_CENTERED_2 (SURFACE_FORMAT antialias 3, a 2x1 sample grid) sample k of pixel (x, y) is texel (2x + k, y) of
++ * a 2W x H image. That image is the "layout" form. Rasterisation happens at the sample positions, which for mode 3 lie
++ * on a diagonal of the pixel; the fragment program runs once per pixel. A host 2-sample target (the "ms" form) does
++ * the same, so a renderer draws into ms and converts to layout when anything reads the guest's view:
++ *
++ *   unresolve   ms -> layout   layout texel (u, v) = sample k of ms pixel (px, py)  (rsx_aa_from_layout)
++ *   resolve-in  layout -> ms   sample k of ms pixel (px, py) = layout texel (u, v)  (rsx_aa_to_layout)
++ *
++ * With an internal resolution scale s (rsx_internal_scale.h) both forms are held s times larger per axis and the map
++ * keeps each physical sub-column: ms pixel px = s * x + sub (sub < s) and cell c of the sample grid go to layout column
++ * s * (g * x + c) + sub. At scale 1 that is 2x + k. The map is a bijection between the ms samples and the layout
++ * texels of a target (host test), so a conversion never blends, drops or invents a value.
++ *
++ * ASSUMPTION (open, issue #120): which sample sits in which memory column, and so the direction of the diagonal. The
++ * RSX's is not known from hardware. This header follows RPCS3's convention, sample index = cell x + cell y * grid x
++ * (ColorResolvePass / ColorUnresolvePass, read, not copied), with the host's standard 2-sample positions, which are
++ * the same in the common graphics APIs: sample 0 at (+4, +4)/16, sample 1 at (-4, -4)/16 of the pixel centre. Only a PS3
++ * capture settles it. Modes 4 and 5 (2x2 grids) are tabled for completeness and are not used by any caller.
++ *
++ * The index expressions are macros (RSX_AA_FWD, RSX_AA_INV_P, RSX_AA_INV_C) so the host's shaders can be generated
++ * from the same text (RSX_AA_XSTR); the checked functions below compute the same map another way, through
++ * rsx_internal_scale.h, and the host test holds the two equal.
++ *
++ * Pure C99 (and C++), no platform or graphics headers and no knowledge of any one game: it can be copied between ports
++ * as is. Host test: tools/runtime/test_aa_samples.sh. Written for this port (patch 2303). */
++#ifndef RSX_AA_SAMPLES_H
++#define RSX_AA_SAMPLES_H
++#include <stdint.h>
++#include "rsx_internal_scale.h"
++
++/* SURFACE_FORMAT antialias field (bits 12-15). */
++#define RSX_AA_CENTER_1             0u
++#define RSX_AA_DIAGONAL_CENTERED_2  3u
++#define RSX_AA_SQUARE_CENTERED_4    4u
++#define RSX_AA_SQUARE_ROTATED_4     5u
++#define RSX_AA_MAX_SAMPLES          4u
++
++/* ---- index expressions, shared with the host shaders ----
++ * p: ms physical pixel coordinate on one axis; c: sample cell on that axis (0 .. g-1); s: internal scale on that
++ * axis; g: sample grid on that axis; u: layout physical coordinate on that axis. Unsigned integer arithmetic. */
++#define RSX_AA_FWD(p, c, s, g)  ((s) * ((g) * ((p) / (s)) + (c)) + ((p) % (s)))
++#define RSX_AA_INV_P(u, s, g)   ((s) * ((u) / ((s) * (g))) + ((u) % (s)))
++#define RSX_AA_INV_C(u, s, g)   (((u) / (s)) % (g))
++/* sample index <-> cell (RPCS3's convention, ASSUMPTION above) */
++#define RSX_AA_CELL_X(k, gx)    ((k) % (gx))
++#define RSX_AA_CELL_Y(k, gx)    ((k) / (gx))
++#define RSX_AA_INDEX(cx, cy, gx) ((cx) + (cy) * (gx))
++#define RSX_AA_STR(x)  #x
++#define RSX_AA_XSTR(x) RSX_AA_STR(x)
++
++typedef struct { int8_t x, y; } rsx_aa_pos;   /* offset of a sample from the pixel centre in 1/16 pixel, y down */
++
++typedef struct {
++    uint32_t mode;             /* antialias field value */
++    uint32_t samples;          /* samples per pixel */
++    rsx_iscale_grid grid;      /* sample grid in memory (cells per pixel per axis) */
++    rsx_aa_pos pos[RSX_AA_MAX_SAMPLES];   /* sample k's position */
++    int in_use;                /* 1: a caller may build a multisample target for it */
++} rsx_aa_mode_info;
++
++/* The mode table. Returns 0 for a value that is not an antialiasing mode of the RSX (1, 2, 6..15). */
++static inline int rsx_aa_mode_get(uint32_t mode, rsx_aa_mode_info* out)
++{
++    rsx_aa_mode_info m;
++    uint32_t k;
++    m.mode = mode;
++    for (k = 0; k < RSX_AA_MAX_SAMPLES; k++) { m.pos[k].x = 0; m.pos[k].y = 0; }
++    switch (mode) {
++    case RSX_AA_CENTER_1:
++        m.samples = 1u; m.grid = rsx_iscale_grid_make(1u, 1u); m.in_use = 0;
++        break;
++    case RSX_AA_DIAGONAL_CENTERED_2:   /* ASSUMPTION: the host's standard 2-sample pattern (see the header comment) */
++        m.samples = 2u; m.grid = rsx_iscale_grid_make(2u, 1u); m.in_use = 1;
++        m.pos[0].x = 4;  m.pos[0].y = 4;
++        m.pos[1].x = -4; m.pos[1].y = -4;
++        break;
++    case RSX_AA_SQUARE_CENTERED_4:     /* not used: an ordered 2x2 grid */
++        m.samples = 4u; m.grid = rsx_iscale_grid_make(2u, 2u); m.in_use = 0;
++        m.pos[0].x = -4; m.pos[0].y = -4; m.pos[1].x = 4; m.pos[1].y = -4;
++        m.pos[2].x = -4; m.pos[2].y = 4;  m.pos[3].x = 4; m.pos[3].y = 4;
++        break;
++    case RSX_AA_SQUARE_ROTATED_4:      /* not used: the host's standard 4-sample pattern */
++        m.samples = 4u; m.grid = rsx_iscale_grid_make(2u, 2u); m.in_use = 0;
++        m.pos[0].x = -2; m.pos[0].y = -6; m.pos[1].x = 6;  m.pos[1].y = -2;
++        m.pos[2].x = -6; m.pos[2].y = 2;  m.pos[3].x = 2;  m.pos[3].y = 6;
++        break;
++    default:
++        return 0;
++    }
++    *out = m;
++    return 1;
++}
++
++/* ---- the layout map, checked ---- */
++typedef struct {
++    rsx_iscale_grid grid;        /* sample grid */
++    rsx_iscale_grid scale;       /* internal scale */
++    uint32_t samples;
++    rsx_iscale_extent pixel;     /* guest pixels */
++    rsx_iscale_extent ms;        /* the ms form: pixels times the scale, `samples` samples each */
++    rsx_iscale_extent layout;    /* the layout form: guest samples times the scale (the existing surface resource) */
++} rsx_aa_layout;
++
++/* The two forms of a target of `sample` guest samples (a surface's w x h) in mode `mode` at internal scale `scale`.
++ * Refused (non-OK, *out untouched) for a mode without a grid, a sample extent that is not a whole number of pixels,
++ * a bad factor, or an extent that would overflow. */
++static inline rsx_iscale_status rsx_aa_layout_make(rsx_iscale_extent sample, uint32_t mode, rsx_iscale_grid scale,
++                                                   rsx_aa_layout* out)
++{
++    rsx_aa_mode_info m;
++    rsx_iscale_target t;
++    rsx_iscale_status st;
++    rsx_aa_layout l;
++    if (!rsx_aa_mode_get(mode, &m) || m.samples < 2u) return RSX_ISCALE_E_FACTOR;
++    if ((st = rsx_iscale_target_from_sample(sample, m.grid, scale, &t)) != RSX_ISCALE_OK) return st;
++    if ((st = rsx_iscale_map_extent(t.pixel, scale, &l.ms)) != RSX_ISCALE_OK) return st;
++    l.grid = m.grid; l.scale = scale; l.samples = m.samples;
++    l.pixel = t.pixel; l.layout = t.physical;
++    *out = l;
++    return RSX_ISCALE_OK;
++}
++
++/* Sample k of ms pixel (px, py) -> layout texel (*u, *v). Out of range: RSX_ISCALE_E_RECT. */
++static inline rsx_iscale_status rsx_aa_to_layout(const rsx_aa_layout* l, uint32_t px, uint32_t py, uint32_t k,
++                                                 uint32_t* u, uint32_t* v)
++{
++    rsx_iscale_point pix, smp, phys;
++    rsx_iscale_status st;
++    if (px >= l->ms.w || py >= l->ms.h || k >= l->samples) return RSX_ISCALE_E_RECT;
++    /* physical pixel -> guest pixel and sub-texel, guest pixel -> its first sample, + the cell, -> physical */
++    pix.x = px / l->scale.x; pix.y = py / l->scale.y;
++    if ((st = rsx_iscale_map_point(pix, l->grid, &smp)) != RSX_ISCALE_OK) return st;
++    smp.x += k % l->grid.x; smp.y += k / l->grid.x;
++    if ((st = rsx_iscale_map_point(smp, l->scale, &phys)) != RSX_ISCALE_OK) return st;
++    if ((st = rsx_iscale_add(phys.x, px % l->scale.x, &phys.x)) != RSX_ISCALE_OK) return st;
++    if ((st = rsx_iscale_add(phys.y, py % l->scale.y, &phys.y)) != RSX_ISCALE_OK) return st;
++    *u = phys.x; *v = phys.y;
++    return RSX_ISCALE_OK;
++}
++
++/* Layout texel (u, v) -> sample *k of ms pixel (*px, *py). Out of range: RSX_ISCALE_E_RECT. */
++static inline rsx_iscale_status rsx_aa_from_layout(const rsx_aa_layout* l, uint32_t u, uint32_t v,
++                                                   uint32_t* px, uint32_t* py, uint32_t* k)
++{
++    if (u >= l->layout.w || v >= l->layout.h) return RSX_ISCALE_E_RECT;
++    const uint32_t sx = u / l->scale.x, sy = v / l->scale.y;   /* guest sample */
++    const uint32_t cx = sx % l->grid.x, cy = sy % l->grid.y;   /* its cell */
++    *px = (sx / l->grid.x) * l->scale.x + u % l->scale.x;
++    *py = (sy / l->grid.y) * l->scale.y + v % l->scale.y;
++    *k = cx + cy * l->grid.x;
++    return RSX_ISCALE_OK;
++}
++
++/* ---- CPU reference rasteriser (the GPU self-test compares against it) ----
++ * Vertices in fixed point, RSX_AA_SUBPIX units per pixel (the 8 sub-pixel bits of the usual hardware rasteriser). A sample is
++ * covered when it is inside the triangle, or on an edge that is a top or left edge (the usual top-left rule). Either
++ * winding is accepted (no culling). */
++#define RSX_AA_SUBPIX 256
++typedef struct { int32_t x, y; } rsx_aa_fx;
++
++static inline int64_t rsx_aa_edge(rsx_aa_fx a, rsx_aa_fx b, int64_t px, int64_t py)
++{
++    return (int64_t)(b.x - a.x) * (py - a.y) - (int64_t)(b.y - a.y) * (px - a.x);
++}
++/* For a triangle wound so that its inside is positive (clockwise on a y-down screen). */
++static inline int rsx_aa_top_left(rsx_aa_fx a, rsx_aa_fx b)
++{
++    return (b.y == a.y && b.x > a.x) || b.y < a.y;
++}
++/* 1 when the point (px, py) (fixed point) is covered by triangle t. A degenerate triangle covers nothing. */
++static inline int rsx_aa_ref_covers(const rsx_aa_fx t[3], int64_t px, int64_t py)
++{
++    rsx_aa_fx v0 = t[0], v1 = t[1], v2 = t[2];
++    const int64_t area = rsx_aa_edge(v0, v1, v2.x, v2.y);
++    if (area == 0) return 0;
++    if (area < 0) { const rsx_aa_fx s = v1; v1 = v2; v2 = s; }
++    const rsx_aa_fx e[3][2] = { { v0, v1 }, { v1, v2 }, { v2, v0 } };
++    int i;
++    for (i = 0; i < 3; i++) {
++        const int64_t w = rsx_aa_edge(e[i][0], e[i][1], px, py);
++        if (w < 0 || (w == 0 && !rsx_aa_top_left(e[i][0], e[i][1]))) return 0;
++    }
++    return 1;
++}
++/* Fixed-point position of sample at offset `p` (1/16 pixel) in pixel (x, y). */
++static inline void rsx_aa_sample_point(uint32_t x, uint32_t y, rsx_aa_pos p, int64_t* px, int64_t* py)
++{
++    *px = (int64_t)x * RSX_AA_SUBPIX + RSX_AA_SUBPIX / 2 + (int64_t)p.x * (RSX_AA_SUBPIX / 16);
++    *py = (int64_t)y * RSX_AA_SUBPIX + RSX_AA_SUBPIX / 2 + (int64_t)p.y * (RSX_AA_SUBPIX / 16);
++}
++
++/* ---- the two forms of one surface: which is newer, and what to do before an operation ----
++ * The ms form is what draws and clears write; the layout form is what every other reader and writer uses (texture
++ * binds, copies, write-back to the guest, guest and SPU writes, a 1x binding of the same memory). */
++typedef enum {
++    RSX_AA_SAME = 0,           /* both hold the newest contents */
++    RSX_AA_MS_NEWER = 1,       /* draws wrote ms since the last unresolve */
++    RSX_AA_LAYOUT_NEWER = 2    /* layout was written since the last resolve-in */
++} rsx_aa_state;
++
++typedef enum {
++    RSX_AA_EV_DRAW = 0,        /* a draw into the target (ms) */
++    RSX_AA_EV_CLEAR,           /* a clear of the target, possibly scissored (ms) */
++    RSX_AA_EV_TEX_READ,        /* the surface bound as a texture */
++    RSX_AA_EV_SELF_READ,       /* the target sampled by a draw into it (feedback copy) */
++    RSX_AA_EV_COPY_SRC,        /* a copy or blit out of the surface */
++    RSX_AA_EV_COPY_DST,        /* a copy or blit into part of the surface */
++    RSX_AA_EV_WRITEBACK,       /* contents leaving for guest memory */
++    RSX_AA_EV_GUEST_WRITE,     /* guest bytes uploaded into part of the surface */
++    RSX_AA_EV_SPU_WRITE,       /* SPU bytes uploaded into part of the surface */
++    RSX_AA_EV_ZETA_SNAPSHOT,   /* a depth snapshot: reads whichever form is newer, converts on the way */
++    RSX_AA_EV_DEBUG_READ,      /* a capture or debug read */
++    RSX_AA_EV_REINTERPRET,     /* the memory bound as a 1x target (draws then write layout) */
++    RSX_AA_EV_COUNT
++} rsx_aa_event;
++
++typedef enum { RSX_AA_ACT_NONE = 0, RSX_AA_ACT_UNRESOLVE = 1, RSX_AA_ACT_RESOLVE_IN = 2 } rsx_aa_action;
++typedef enum { RSX_AA_FORM_LAYOUT = 0, RSX_AA_FORM_MS = 1 } rsx_aa_form;
++
++/* What an event does to the surface: 0 reads, 1 writes part of it (so the form written must be current first). */
++typedef enum {
++    RSX_AA_CLASS_MS_WRITE = 0,
++    RSX_AA_CLASS_LAYOUT_READ = 1,
++    RSX_AA_CLASS_LAYOUT_WRITE = 2,
++    RSX_AA_CLASS_NEWEST_READ = 3
++} rsx_aa_class;
++
++static inline rsx_aa_class rsx_aa_event_class(rsx_aa_event e)
++{
++    switch (e) {
++    case RSX_AA_EV_DRAW:          return RSX_AA_CLASS_MS_WRITE;
++    case RSX_AA_EV_CLEAR:         return RSX_AA_CLASS_MS_WRITE;
++    case RSX_AA_EV_TEX_READ:      return RSX_AA_CLASS_LAYOUT_READ;
++    case RSX_AA_EV_SELF_READ:     return RSX_AA_CLASS_LAYOUT_READ;
++    case RSX_AA_EV_COPY_SRC:      return RSX_AA_CLASS_LAYOUT_READ;
++    case RSX_AA_EV_COPY_DST:      return RSX_AA_CLASS_LAYOUT_WRITE;
++    case RSX_AA_EV_WRITEBACK:     return RSX_AA_CLASS_LAYOUT_READ;
++    case RSX_AA_EV_GUEST_WRITE:   return RSX_AA_CLASS_LAYOUT_WRITE;
++    case RSX_AA_EV_SPU_WRITE:     return RSX_AA_CLASS_LAYOUT_WRITE;
++    case RSX_AA_EV_ZETA_SNAPSHOT: return RSX_AA_CLASS_NEWEST_READ;
++    case RSX_AA_EV_DEBUG_READ:    return RSX_AA_CLASS_LAYOUT_READ;
++    case RSX_AA_EV_REINTERPRET:   return RSX_AA_CLASS_LAYOUT_WRITE;
++    default:                      return RSX_AA_CLASS_LAYOUT_READ;
++    }
++}
++
++typedef struct {
++    rsx_aa_action before;      /* conversion to record before the operation */
++    rsx_aa_form form;          /* the form the operation then reads or writes */
++    rsx_aa_state after;        /* the state once the operation is recorded */
++} rsx_aa_step;
++
++/* The decision table. Each conversion runs only when the form the operation touches is stale. */
++static inline rsx_aa_step rsx_aa_sync_step(rsx_aa_state s, rsx_aa_event e)
++{
++    rsx_aa_step r;
++    switch (rsx_aa_event_class(e)) {
++    case RSX_AA_CLASS_MS_WRITE:
++        r.before = s == RSX_AA_LAYOUT_NEWER ? RSX_AA_ACT_RESOLVE_IN : RSX_AA_ACT_NONE;
++        r.form = RSX_AA_FORM_MS; r.after = RSX_AA_MS_NEWER;
++        break;
++    case RSX_AA_CLASS_LAYOUT_WRITE:
++        r.before = s == RSX_AA_MS_NEWER ? RSX_AA_ACT_UNRESOLVE : RSX_AA_ACT_NONE;
++        r.form = RSX_AA_FORM_LAYOUT; r.after = RSX_AA_LAYOUT_NEWER;
++        break;
++    case RSX_AA_CLASS_NEWEST_READ:
++        r.before = RSX_AA_ACT_NONE;
++        r.form = s == RSX_AA_MS_NEWER ? RSX_AA_FORM_MS : RSX_AA_FORM_LAYOUT; r.after = s;
++        break;
++    case RSX_AA_CLASS_LAYOUT_READ:
++    default:
++        r.before = s == RSX_AA_MS_NEWER ? RSX_AA_ACT_UNRESOLVE : RSX_AA_ACT_NONE;
++        r.form = RSX_AA_FORM_LAYOUT; r.after = s == RSX_AA_MS_NEWER ? RSX_AA_SAME : s;
++        break;
++    }
++    return r;
++}
++
++static inline const char* rsx_aa_event_name(rsx_aa_event e)
++{
++    static const char* const n[RSX_AA_EV_COUNT] = {
++        "draw", "clear", "tex-read", "self-read", "copy-src", "copy-dst", "writeback", "guest-write", "spu-write",
++        "zeta-snapshot", "debug-read", "reinterpret"
++    };
++    return (unsigned)e < (unsigned)RSX_AA_EV_COUNT ? n[e] : "?";
++}
++
++#endif /* RSX_AA_SAMPLES_H */

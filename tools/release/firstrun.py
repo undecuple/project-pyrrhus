@@ -353,6 +353,7 @@ LIFT_INPUTS = [   # (base: "root" | "tools" | "toolkit", glob) : what the PPU li
     ("tools", "lift.sh"), ("tools", "release/lift_fixups.py"), ("tools", "release/lua_unwind.py"),
     ("tools", "release/spu_step.py"), ("tools", "spu/lift_spu.py"), ("tools", "spu/gen_spu_register.py"),
     ("tools", "spu/kz2ver.py"), ("root", "re/wws_jobs_v*.tsv"),      # the SPU lift's scripts and image tables
+    ("root", "re/spu/native_gates.tsv"),   # issue #117: the SPU lift's gate table (a new hash re-lifts old installs)
     ("toolkit", "tools/*.py"), ("toolkit", ".kz2-patchset"),
 ]
 

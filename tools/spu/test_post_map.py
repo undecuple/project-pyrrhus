@@ -52,5 +52,38 @@ with tempfile.NamedTemporaryFile('w', suffix='.txt', delete=False) as ft:
 thr2, ev2 = post_map.load(ft.name, fb.name)
 os.unlink(fb.name); os.unlink(ft.name)
 want(ev2 == ev and thr2 == thr, 'binary events equal the printed ones')
+want(r['stale']['gets'] == 0, 'no stale read in the write-back log: %s' % r['stale'])
+
+# 5. stale reads (issue #88): the draw engine's events (patch 6114). S640 at 0x129D5E00: a first GPU write (kind 10),
+# a sync point (14, site 1), then DepthOfField GETs it. Without a write-back between (the Metal build before patch
+# 6115) the GET is flagged; with one (PS3RECOMP_ENG_SYNC_WB=1) it is clean. A second write cycle after the write-back
+# is flagged again only if no new write-back follows it.
+ENG_HEAD = """[pmap-thr] 0 100 wacct=rsx:frame ppu=- hook=2
+[pmap-thr] 1 200 wacct=spu-k0 ppu=- hook=1
+[pmap] 13 0 0 1 0 0 0 0
+[pmap] 10 10 0 129d5e00 e1000 1680280 a00 4
+[pmap] 14 11 0 1 0 0 0 0
+"""
+ENG_TAIL = """[pmap] 1 20 1 129d5e00 2800 dc 4100 0
+[pmap] 10 30 0 129d5e00 e1000 1680280 a00 4
+[pmap] 14 31 0 2 0 0 0 0
+"""
+def eng(log):
+    with tempfile.NamedTemporaryFile('w', suffix='.txt', delete=False) as fe:
+        fe.write(log)
+    t, e = post_map.load(fe.name)
+    os.unlink(fe.name)
+    o = io.StringIO()
+    return post_map.analyse(t, e, frames=1, out=o)['stale'], o.getvalue()
+st, txt = eng(ENG_HEAD + ENG_TAIL + "[pmap] 1 40 1 129d5e00 2800 dc 4100 0\n[pmap] 13 1000 0 2 0 0 0 0\n")
+want(st['gets'] == 2 and st['clean'] == 0 and st['by_job'] == {'DepthOfField': 2} and st['surfaces'] == {'0x129D5E00': 2},
+     'no write-back before the GETs: both flagged: %s' % st)
+want('5. stale reads: 2 post GETs' in txt, 'stale section printed')
+st, _ = eng(ENG_HEAD + "[pmap] 11 12 0 129d5e00 e1000 1680 a00 1\n" + ENG_TAIL +
+            "[pmap] 11 32 0 129d5e00 e1000 1680 a00 1\n[pmap] 1 40 1 129d5e00 2800 dc 4100 0\n[pmap] 13 1000 0 2 0 0 0 0\n")
+want(st['gets'] == 0 and st['clean'] == 2, 'write-back before each GET: clean: %s' % st)
+st, _ = eng(ENG_HEAD + "[pmap] 11 12 0 129d5e00 e1000 1680 a00 1\n" + ENG_TAIL +
+            "[pmap] 1 40 1 129d5e00 2800 dc 4100 0\n[pmap] 13 1000 0 2 0 0 0 0\n")
+want(st['gets'] == 1 and st['clean'] == 1, 'second write cycle without a write-back: only that GET flagged: %s' % st)
 print('test_post_map: %s' % ('PASS' if not fail else 'FAIL\n  ' + '\n  '.join(fail)))
 sys.exit(1 if fail else 0)

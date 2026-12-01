@@ -32,7 +32,16 @@ typedef struct {
      * clamped to 0..1) and the pull (the stick change the pull adds, times s). aim_assist_strength,
      * KZ2_AIM_ASSIST_STRENGTH. 0 leaves the game's stick smoother on and every target help at nothing. */
     float aim_strength;
+    /* [audio] (issue #119, D76; ENHANCEMENT): stereo = auto | 0 | 1; KZ2_AUDIO_STEREO. 1: the audio output queries say
+     * "stereo TV" (patch 6111), so the game mixes for two channels itself; 0: they say 5.1/7.1 and cellAudio folds the
+     * game's 5.1 mix down to stereo (the port's behaviour up to 0.1.14); auto (-1, the written default): the build's
+     * default, KZ2_AUDIO_STEREO_DEFAULT. */
+    int   audio_stereo;
 } kz2_gameplay_cfg;
+
+/* The build's default for [audio] stereo = auto: 0 = surround reported (5.1 folded to stereo), 1 = stereo reported.
+ * ENHANCEMENT, issue #119: changing the default is this one line (D76: off until a timed A/B and a live check). */
+#define KZ2_AUDIO_STEREO_DEFAULT 0
 
 #define KZ2_DSU_PORT_DEFAULT 26760   /* the port DSU servers (DS4Windows, SteamDeckGyroDSU, ...) listen on by default */
 
@@ -72,6 +81,11 @@ void kz2_mouse_angles(const kz2_gameplay_cfg* c, int dx, int dy, int zoomed, flo
 float kz2_mouse_rate_for(float dyaw, float turn_deg_s, float dt);
 /* pitch + dpitch, clamped to [pmin, pmax] when that is a valid range (the game's limits E+0x1A4 / E+0x1A8). */
 float kz2_mouse_pitch(float pitch, float dpitch, float pmin, float pmax);
+/* Issue #124: the mounted gun and the follow camera keep absolute angles (yaw, pitch in radians) that their own update
+ * then moves by the stick, wraps and limits. One update's mouse turn added to them: mouse right turns right = yaw
+ * DOWN (the stick's x is negated before it is added: 0x1020C0 / 0xBF368, as the soldier's rate is positive to the
+ * left), mouse up = pitch UP (dpitch > 0, as on foot; invert_y is in kz2_mouse_angles). */
+void kz2_mouse_mount_add(float* yaw, float* pitch, float dyaw, float dpitch);
 
 /* Last look device for aim_assist=auto (Project Helghast's rule: no assist while the mouse drives the look). A look
  * update with mouse counts makes it the mouse; a right stick (pad or keyboard keys) past `dead` makes it the stick. */
@@ -90,6 +104,12 @@ int kz2_gp_aim_mode(const kz2_gameplay_cfg* c, int look_is_mouse);
 float kz2_gp_parse_strength(const char* s);
 /* KZ2_AIM_ASSIST_STRENGTH (NULL = unset) overrides the file; a bad value is ignored and counted. */
 int kz2_gp_apply_strength_env(kz2_gameplay_cfg* c, const char* s);
+/* [audio] stereo: "auto" -> -1, a boolean -> 0/1; NULL, "" or anything else -> -2. */
+int kz2_gp_parse_stereo(const char* s);
+/* KZ2_AUDIO_STEREO (NULL or "" = unset) overrides the file; a bad value is ignored and counted. */
+int kz2_gp_apply_audio_env(kz2_gameplay_cfg* c, const char* stereo);
+/* The resolved choice: 1 = report stereo output, 0 = report surround (auto = KZ2_AUDIO_STEREO_DEFAULT). */
+int kz2_gp_audio_stereo(const kz2_gameplay_cfg* c);
 /* The aim-cone factor (1 = no slowdown) at strength s: 1 - s (1 - f), clamped to 0..1; s = 1 returns f unchanged. */
 float kz2_aim_scale_cone(float f, float s);
 /* The pull's stick change at strength s: d x s; s = 1 returns d unchanged. */

@@ -1,0 +1,146 @@
+KZ2 patch 6111 (issue #119, D76; ENHANCEMENT): stereo output option for the audio output queries.
+
+Written for Project Pyrrhus; no game code or RPCS3 code used. Licence: MIT (project LICENSE).
+cellAudioOutGetSoundAvailability reports LPCM 5.1 at 48 kHz (and AC3/DTS 5.1), so Killzone 2 mixes for 5.1 and
+cellAudio.c folds the 8-channel port down to the stereo host device (centre 0.707, LFE 0.5 into both sides, rears 0.5,
+sides 0.3). On headphones and stereo speakers that puts the rear reverb into the dialogue. A switch now makes the
+queries answer as a PS3 on a stereo TV does: ps3_audio_out_set_stereo(1) (called by port/kz2 before the game runs,
+from gameplay.ini [audio] stereo or KZ2_AUDIO_STEREO) gives SoundAvailability LPCM 2 channels at 48 kHz and 0 for AC3
+and DTS, SoundAvailability2 2 channels only, DeviceInfo one LPCM 2-channel mode; GetConfiguration and GetState already
+said 2 channels. The game then makes its own stereo mix. Off by default (the answers are unchanged); the answers of both
+settings are pure functions in libs/misc/audio_out_caps.h (host test tools/runtime/test_audio_stereo.sh).
+The stereo answers follow the issue reporter's local test (KZ2_AUDIO_STEREO=1 on 0.1.13: the game mixes for stereo).
+
+diff -u a/libs/misc/audio_out_caps.h b/libs/misc/audio_out_caps.h
+--- a/libs/misc/audio_out_caps.h
++++ b/libs/misc/audio_out_caps.h
+@@ -0,0 +1,42 @@
++/* KZ2 patch 6111 (issue #119, D76; ENHANCEMENT): what the audio output queries report, as pure functions so the host
++ * test (tools/runtime/test_audio_stereo.sh) checks both answers. cellAvconfExt.c calls them.
++ *
++ * Surround (stereo = 0, the default): the console's own answer for an HDMI receiver (LPCM 2 / 5.1 / 7.1 at 48 kHz,
++ * AC3 and DTS 5.1; SoundAvailability's LPCM maximum stays 6, the value this port has always given). Killzone 2 then
++ * mixes 5.1 and cellAudio.c folds the 8-channel port down to the stereo host device (centre 0.707, LFE 0.5 into both
++ * sides, rears 0.5, sides 0.3), which on headphones and stereo speakers puts the rear reverb into the dialogue.
++ * Stereo (stereo = 1): the answer of a PS3 on a stereo TV: LPCM 2 channels at 48 kHz only, no AC3 or DTS, one mode.
++ * The game then makes its own stereo mix, as it does on such a console. GetConfiguration and GetState already say 2
++ * channels in both cases. */
++#ifndef AUDIO_OUT_CAPS_H
++#define AUDIO_OUT_CAPS_H
++
++#include "cellAvconfExt.h"   /* CELL_AUDIO_OUT_CODING_TYPE_*, CELL_AUDIO_OUT_FS_48KHZ */
++#define AOC_LPCM   CELL_AUDIO_OUT_CODING_TYPE_LPCM
++#define AOC_AC3    CELL_AUDIO_OUT_CODING_TYPE_AC3
++#define AOC_DTS    CELL_AUDIO_OUT_CODING_TYPE_DTS
++#define AOC_FS_48K CELL_AUDIO_OUT_FS_48KHZ
++
++/* cellAudioOutGetSoundAvailability: the most channels for (type, fs), 0 = not available */
++static inline int aoc_sound_availability(int stereo, unsigned type, unsigned fs)
++{
++    if (type == AOC_LPCM) return (fs & AOC_FS_48K) && !stereo ? 6 : 2;
++    if (type == AOC_AC3 || type == AOC_DTS) return stereo ? 0 : 6;
++    return 0;
++}
++
++/* cellAudioOutGetSoundAvailability2: 1 when (type, fs, ch) is available */
++static inline int aoc_sound_availability2(int stereo, unsigned type, unsigned fs, unsigned ch)
++{
++    if (type != AOC_LPCM || !(fs & AOC_FS_48K)) return 0;
++    return ch == 2 || (!stereo && (ch == 6 || ch == 8));
++}
++
++/* cellAudioOutGetDeviceInfo's LPCM 48 kHz modes: count, and the channel count of mode i */
++static inline int aoc_mode_count(int stereo) { return stereo ? 1 : 3; }
++static inline int aoc_mode_channels(int i) { return i == 0 ? 2 : i == 1 ? 6 : 8; }
++
++/* cellAvconfExt.c: 1 = report stereo output from now on (call before the game's first audio output query) */
++void ps3_audio_out_set_stereo(int on);
++
++#endif
+diff -u a/libs/misc/cellAvconfExt.c b/libs/misc/cellAvconfExt.c
+--- a/libs/misc/cellAvconfExt.c
++++ b/libs/misc/cellAvconfExt.c
+@@ -6,6 +6,7 @@
+  */
+ 
+ #include "cellAvconfExt.h"
++#include "audio_out_caps.h"   /* KZ2 patch 6111 */
+ #include "../../runtime/ppu/ppu_memory.h"   /* vm_write32: translate + byte-swap */
+ #include "../../runtime/ppu/ppu_context.h"  /* the float argument of SetGamma is in f1 */
+ #include <stdlib.h>
+@@ -45,6 +46,17 @@
+     ps3_hle_register_ctx(0xC7020F62u, "cellVideoOutSetGamma", hle_cellVideoOutSetGamma);
+ }
+ 
++/* KZ2 patch 6111 (issue #119): stereo output. 0 (default) = the surround answers below; 1 = a stereo TV's answers
++ * (audio_out_caps.h), so the game mixes for two channels itself instead of being folded down from 5.1. The port glue
++ * sets it before the game runs (port/kz2/main.cpp: gameplay.ini [audio] stereo, KZ2_AUDIO_STEREO). */
++static int s_audio_stereo = 0;
++void ps3_audio_out_set_stereo(int on)
++{
++    s_audio_stereo = on ? 1 : 0;
++    printf("[cellAvconfExt] audio output reported as %s\n", on ? "stereo (LPCM 2 ch only): the game mixes for stereo"
++                                                               : "surround (LPCM 2/5.1/7.1, AC3, DTS): 5.1 folded to stereo");
++}
++
+ /* ---------------------------------------------------------------------------
+  * API implementations
+  * -----------------------------------------------------------------------*/
+@@ -62,16 +74,9 @@
+      * stereo (the old behaviour) makes FMOD's init probe fail its 8/6-channel checks and
+      * then fall through to DTS/AC3 probes that also returned 0 -- YDKJ ends up with no
+      * FMOD threads at all. Returning the real 7.1 for LPCM matches the console. */
+-    if (type == CELL_AUDIO_OUT_CODING_TYPE_LPCM) {
+-        if (fs & CELL_AUDIO_OUT_FS_48KHZ) return CELL_AUDIO_OUT_CHNUM_6;  /* 5.1 (A/B: was 8) */
+-        return CELL_AUDIO_OUT_CHNUM_2;
+-    }
+-
+-    /* Dolby Digital / DTS: real hardware reports 5.1 for these. */
+-    if (type == CELL_AUDIO_OUT_CODING_TYPE_AC3 || type == CELL_AUDIO_OUT_CODING_TYPE_DTS)
+-        return CELL_AUDIO_OUT_CHNUM_6;
+-
+-    return 0; /* not available */
++    /* LPCM 48 kHz: 5.1 (A/B: was 8); Dolby Digital / DTS: real hardware reports 5.1 for these. KZ2 patch 6111: with
++     * stereo output, LPCM 2 channels only (audio_out_caps.h). */
++    return aoc_sound_availability(s_audio_stereo, type, fs);
+ }
+ 
+ s32 cellAudioOutGetSoundAvailability2(u32 audioOut, u32 type, u32 fs, u32 ch, u32 option)
+@@ -79,12 +84,7 @@
+     (void)audioOut;
+     (void)option;
+ 
+-    if (type == CELL_AUDIO_OUT_CODING_TYPE_LPCM &&
+-        (fs & CELL_AUDIO_OUT_FS_48KHZ) &&
+-        (ch == CELL_AUDIO_OUT_CHNUM_2 || ch == CELL_AUDIO_OUT_CHNUM_6 || ch == CELL_AUDIO_OUT_CHNUM_8))
+-        return 1; /* available */
+-
+-    return 0;
++    return aoc_sound_availability2(s_audio_stereo, type, fs, ch);   /* KZ2 patch 6111: 2 ch only with stereo output */
+ }
+ 
+ s32 cellAudioOutGetDeviceInfo(u32 audioOut, u32 deviceIndex,
+@@ -109,16 +109,13 @@
+      * self-inconsistent, and middleware (FMOD) validates these against each other. */
+     info->portType = 0; /* HDMI */
+     info->state = 2;    /* connected */
+-    info->availableModeCount = 3;
+-    info->availableModes[0].type    = CELL_AUDIO_OUT_CODING_TYPE_LPCM;
+-    info->availableModes[0].channel = CELL_AUDIO_OUT_CHNUM_2;
+-    info->availableModes[0].fs      = CELL_AUDIO_OUT_FS_48KHZ;
+-    info->availableModes[1].type    = CELL_AUDIO_OUT_CODING_TYPE_LPCM;
+-    info->availableModes[1].channel = CELL_AUDIO_OUT_CHNUM_6;
+-    info->availableModes[1].fs      = CELL_AUDIO_OUT_FS_48KHZ;
+-    info->availableModes[2].type    = CELL_AUDIO_OUT_CODING_TYPE_LPCM;
+-    info->availableModes[2].channel = CELL_AUDIO_OUT_CHNUM_8;
+-    info->availableModes[2].fs      = CELL_AUDIO_OUT_FS_48KHZ;
++    /* KZ2 patch 6111: one stereo mode with stereo output (audio_out_caps.h) */
++    info->availableModeCount = (u8)aoc_mode_count(s_audio_stereo);
++    for (int i = 0; i < aoc_mode_count(s_audio_stereo); i++) {
++        info->availableModes[i].type    = CELL_AUDIO_OUT_CODING_TYPE_LPCM;
++        info->availableModes[i].channel = (u8)aoc_mode_channels(i);
++        info->availableModes[i].fs      = CELL_AUDIO_OUT_FS_48KHZ;
++    }
+ 
+     return CELL_OK;
+ }

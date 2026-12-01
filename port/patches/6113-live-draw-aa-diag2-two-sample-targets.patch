@@ -1,0 +1,1671 @@
+gcm/live-draw: 2x MSAA on the RSX's diagonal behind LD_AA_DIAG2=1 (issue #120; default off): antialiased surfaces and
+their zetas draw into host 2-sample companions and are converted to the guest's layout only where something reads it.
+
+Purpose (issue #120, steps 1, 3, 4, 5 and 6 of docs/in-progress/design-issue120-2026-11-30.md): Killzone 2 renders its
+scene into DIAGONAL_CENTERED_2 targets (SURFACE_FORMAT antialias 3) and resolves them itself. Live-draw keeps such a
+target at its sample size (2W x H, rsx_dispatch.c) and rasterised straight into it, so each guest sample was a host
+pixel centre: the two samples of a pixel were a horizontal pair at mid-height, a near-horizontal edge covered both or
+neither, and the game's own resolve left it stair-stepped (the report); the fragment program also ran once per sample.
+On the RSX the samples lie on a diagonal and the program runs once per pixel. This patch draws on the diagonal; what
+the game sees (memory layout, reads, copies, write-back) is unchanged.
+
+Change (libs/video/rsx_live_draw.c; the pure parts are rsx_aa_samples.h, patch 2303):
+- Step 1, probe (every run): the [caps] line gains 2-sample quality levels for RGBA8, FP16, R32F and D32S8,
+  PSSpecifiedStencilRefSupported and ProgrammableSamplePositionsTier. LD_AA_LOG=1 logs NV4097 0x1D7C
+  ANTI_ALIASING_CONTROL changes (enable, alpha-to-coverage, alpha-to-one, sample mask; ASSUMPTION: RPCS3's decoding,
+  read, not copied) and the first conversions.
+- The switch: LD_AA_DIAG2=1 (read once; anything else = off, today's 2x1 grid, every 1-sample pipeline key, template
+  and library record unchanged). Refused at start without 2-sample D32S8 or when a conversion pipeline fails.
+- Step 5, two forms per antialiased surface: "ms", a 2-sample companion (W x H pixels times the internal scale,
+  the standard pattern), made on the first 2-sample draw or clear, the target of draws and clears; and "tex", the
+  existing 2W x H resource, the guest's layout form, which every texture bind, copy, write-back, guest and SPU upload,
+  present and 1x binding keeps using. Zetas likewise (2-sample R32G8X24, its DSV and depth/stencil SRVs). Pipelines
+  of such draws get SampleDesc 2 (standard pattern) and, when 0x1D7C enables it, the guest's sample mask
+  (ASSUMPTION: bit k = sample k); the sample count enters the pipeline key only when it is 2, and those pipelines are
+  never written as templates or library preloads (the records have no field for it). On a 2-sample target the
+  viewport, surface rect, draw scissor and clear rect are in pixels (no sample grid), and 2088's WPOS and 2096's
+  derivative compensations are not applied (wpos_aa 0): SV_Position and derivatives are per pixel, as on the RSX.
+  A 2-sample draw that cannot be bound at that count (the pre-HUD target, the shared 1-sample depth) is dropped and
+  counted; a companion that cannot be made turns the path off after unresolving everything drawn so far.
+- Step 3, conversions (pixel and compute shaders whose index expressions are RSX_AA_XSTR of the header's macros, with
+  SX/SY/GX/GY defines): colour unresolve (ms -> layout, one sample to one texel), colour resolve-in (layout -> ms,
+  sample-rate), the zeta snapshot straight from the 2-sample depth (sample k of pixel x to column 2x + k of the R32F
+  snapshot, patch 2022's), and depth+stencil unresolve / resolve-in for a 1x binding of an antialiased zeta (one pass
+  with SV_StencilRef when the device has it, else a depth pass and eight per-bit stencil passes, RPCS3's method in
+  VKResolveHelper.h, read, not copied). All exact copies: nothing is blended, dropped or invented.
+- Step 6, the sync sites: ld_aa_sync / ld_aa_zsync (rsx_aa_sync_step) before each operation convert the stale form
+  only when the operation touches it: texture binds, surface windows (2087), the self-read feedback copy (2097), the
+  R16G16 view (2065), copies and blits out of and into surfaces (ld_downsample, ld_scaled_blit, the NV3089 resolve
+  blit, ld_blit_gpu), the guest's view (ld_is_down: write-back, NV0039 readbacks, the movie capture), the write-back
+  paths, the debug read, guest and SPU row uploads (2017, 6008), host FXAA (2023), gamma and the pre-HUD tap, the
+  present, the movie-mode clears, the zeta snapshot, and every draw and clear (DRAW / CLEAR at 2 samples,
+  REINTERPRET through a 1x binding). LD_MSAA_CHECK=1 compares the layout form against a fresh unresolve at each read
+  the state machine calls current ([aa-check] MISMATCH lines).
+- Step 4, LD_AA_SELFTEST=1 (with LD_AA_DIAG2=1): at start, the reference slanted triangle drawn into an 8x4 2-sample
+  target and unresolved, bit for bit against the header's CPU rasteriser; random layout images through resolve-in and
+  unresolve for each enabled colour format; random depth and stencil through the depth resolve-in, the snapshot and
+  the depth unresolve. One [aa-selftest] PASS/FAIL line; a FAIL turns the path off.
+- [aa] counters every 600 frames while on: 2-sample draws, clears, dropped draws, unresolves, resolve-ins (colour and
+  zeta), snapshots, alpha-to-coverage / alpha-to-one draws (not implemented, counted), check results.
+
+ASSUMPTION (open): the diagonal's direction and memory order (rsx_aa_samples.h); ZPASS reports count samples as
+before. Not covered: alpha-to-coverage and alpha-to-one (counted only), the Metal backend (keeps the 2x1 grid).
+
+Verified on the host only: tools/runtime/test_aa_samples.sh part 2 (every event has a call site, the named sites
+sync, the four shaders take the header's macros, the switch is read once and off by default, the key and record
+invariants); MinGW -fsyntax-only -Wall -Wextra of rsx_live_draw.c: no new warnings. Self-test (LD_AA_SELFTEST=1) PASS under Proton
+at internal scale 1x1 and 2x2 (2026-12-01); the A/B game run (design step 7) is still to do. Written for this port.
+
+diff -ruN a/libs/video/rsx_live_draw.c b/libs/video/rsx_live_draw.c
+--- a/libs/video/rsx_live_draw.c
++++ b/libs/video/rsx_live_draw.c
+@@ -351,6 +351,7 @@
+ #define LD_SURFACE_FMT_F_X32 0xD   /* patch 2014: CELL_GCM_SURFACE_F_X32 */
+ 
+ #include "rsx_internal_scale.h"   /* KZ2 patch 2300: guest pixel / guest sample / physical extents */
++#include "rsx_aa_samples.h"      /* KZ2 patch 6113: 2-sample targets on the RSX's diagonal (LD_AA_DIAG2, issue #120) */
+ /* KZ2 patch 2300: the internal resolution scale of live-draw's host resources (rsx_internal_scale.h: guest pixels ->
+  * guest samples by the AA grid -> physical extent by this scale). KZ2 patch 2302: every live colour surface, zeta,
+  * depth snapshot and helper target is allocated at this scale and every GPU-to-GPU copy between them scales its box,
+@@ -408,6 +409,10 @@
+     u32 phys_w, phys_h;       /* KZ2 patch 2300: physical extent of tex (w, h at the native internal scale) */
+     ID3D12Resource* nat;      /* KZ2 patch 2302: w x h companion of a scaled tex, the guest's view (ld_is_down) */
+     ID3D12Resource* nat_src;  /* KZ2 patch 2302: the tex nat was made for */
++    ID3D12Resource* ms;       /* KZ2 patch 6113: 2-sample companion, the draw target of an antialiased surface */
++    ID3D12Resource* ms_src;   /* KZ2 patch 6113: the tex ms was made for (tex is the guest's layout form) */
++    u32 ms_w, ms_h;           /* KZ2 patch 6113: pixel extent of ms at the internal scale (phys_w / 2, phys_h) */
++    u8 aa_state;              /* KZ2 patch 6113: rsx_aa_state, which of tex and ms holds the newest contents */
+     DXGI_FORMAT fmt;
+     ID3D12Resource* fb_tex;   /* feedback copy, see surface_feedback_srv */
+     u32 pitch;                /* guest row pitch of colour target 0 (bytes), 0 = unknown */
+@@ -455,6 +460,10 @@
+     u32 phys_w, phys_h;       /* KZ2 patch 2300: physical extent of tex, as surface_t */
+     u32 snapshot_w, snapshot_h;   /* guest sample extent of the snapshot (2021's unnormalised divisor, 2063 windows) */
+     u32 snap_pw, snap_ph;     /* KZ2 patch 2302: physical extent of snapshot (snapshot_w, h times the scale) */
++    ID3D12Resource* ms;       /* KZ2 patch 6113: 2-sample companion (DEPTH_WRITE), bound with 2-sample colour */
++    ID3D12Resource* ms_src;   /* KZ2 patch 6113: the tex ms was made for */
++    u32 ms_w, ms_h;           /* KZ2 patch 6113: pixel extent of ms at the internal scale */
++    u8 aa_state;              /* KZ2 patch 6113: rsx_aa_state of tex vs ms */
+     D3D12_RESOURCE_STATES snapshot_state;
+     int cleared;
+     int had_write;
+@@ -469,6 +478,24 @@
+     u32 snap_gen;       /* patch 2063: bumped at every snapshot refresh */
+     struct { ID3D12Resource* tex; u32 w, h, gen, used; } win[LD_ZWIN_PER];   /* patch 2063: w, h guest; tex physical */
+ } zdepth_t;
++/* KZ2 patch 6113 (issue #120): the switch, the device's answers and the counters of the 2-sample path. The code is
++ * after zdepth_get ("===== KZ2 patch 6113"). */
++static struct {
++    int on;                   /* LD_AA_DIAG2=1, and nothing refused the path since */
++    int log;                  /* LD_AA_LOG=1: the probe line, 0x1D7C changes, the first conversions */
++    int check;                /* LD_MSAA_CHECK=1: each layout read compared against a fresh unresolve */
++    int selftest;             /* LD_AA_SELFTEST=1: the conversion chain checked once at start */
++    int fmt_ok[4];            /* 2 samples supported: R8G8B8A8_UNORM, R16G16B16A16_FLOAT, R32_FLOAT, D32_FLOAT_S8X24_UINT */
++    int stencil_ref;          /* PSSpecifiedStencilRefSupported: stencil conversions in one pass, else 8 per-bit passes */
++    int sp_tier;              /* ProgrammableSamplePositionsTier (probe only) */
++    u32 ctl_last;             /* last NV4097 0x1D7C ANTI_ALIASING_CONTROL value logged */
++    u64 draws, clears, unresolves, resolve_ins, zunresolves, zresolve_ins, zsnaps, dropped, check_reads, check_bad;
++    u64 ctl_a2c, ctl_a2o;     /* 2-sample draws with alpha-to-coverage / alpha-to-one set (not implemented: counted) */
++} g_ld_aa;
++#define LD_AA_STD_PATTERN 0xFFFFFFFFu   /* D3D12_STANDARD_MULTISAMPLE_PATTERN (not in MinGW's d3d12.h) */
++static u32 g_ld_pso_samples;   /* KZ2 patch 6113: xi.aa_ms of the pipeline get_pso is building (build_pso, async jobs) */
++static void ld_aa_sync(u32 i, rsx_aa_event ev);
++static rsx_aa_form ld_aa_zsync(u32 zi, rsx_aa_event ev);
+ typedef struct {
+     u32 location, offset, format, width, height, pitch, remap;
+     u32 cubemap;
+@@ -2138,8 +2165,49 @@
+  * pointer-aligned (the d3dx12 CD3DX12_PIPELINE_STATE_STREAM_SUBOBJECT layout). */
+ #define LD_PSS(T) struct { __attribute__((aligned(8))) D3D12_PIPELINE_STATE_SUBOBJECT_TYPE type; T inner; }
+ 
++/* KZ2 patch 6113, step 1 of issue #120's design: what the device offers for 2-sample targets, on the [caps] line of
++ * every run (switch on or off), and the switch itself. A format without 2-sample support keeps the 1-sample path for
++ * its surfaces; no depth support turns the path off. */
++static void ld_aa_caps_init(void)
++{
++    static const DXGI_FORMAT fmts[4] = { DXGI_FORMAT_R8G8B8A8_UNORM, DXGI_FORMAT_R16G16B16A16_FLOAT,
++                                         DXGI_FORMAT_R32_FLOAT, DXGI_FORMAT_D32_FLOAT_S8X24_UINT };
++    u32 levels[4] = { 0, 0, 0, 0 };
++    for (int f = 0; f < 4; f++) {
++        D3D12_FEATURE_DATA_MULTISAMPLE_QUALITY_LEVELS q;
++        memset(&q, 0, sizeof q);
++        q.Format = fmts[f]; q.SampleCount = 2;
++        if (SUCCEEDED(g.dev->lpVtbl->CheckFeatureSupport(g.dev, D3D12_FEATURE_MULTISAMPLE_QUALITY_LEVELS, &q, sizeof q)))
++            levels[f] = q.NumQualityLevels;
++        g_ld_aa.fmt_ok[f] = levels[f] > 0;
++    }
++    D3D12_FEATURE_DATA_D3D12_OPTIONS o;
++    memset(&o, 0, sizeof o);
++    if (SUCCEEDED(g.dev->lpVtbl->CheckFeatureSupport(g.dev, D3D12_FEATURE_D3D12_OPTIONS, &o, sizeof o)))
++        g_ld_aa.stencil_ref = o.PSSpecifiedStencilRefSupported != 0;
++    D3D12_FEATURE_DATA_D3D12_OPTIONS2 o2;
++    memset(&o2, 0, sizeof o2);
++    if (SUCCEEDED(g.dev->lpVtbl->CheckFeatureSupport(g.dev, D3D12_FEATURE_D3D12_OPTIONS2, &o2, sizeof o2)))
++        g_ld_aa.sp_tier = (int)o2.ProgrammableSamplePositionsTier;
++    const char* e = getenv("LD_AA_DIAG2");
++    g_ld_aa.on = e && e[0] == '1' && !e[1];
++    { const char* l = getenv("LD_AA_LOG"); g_ld_aa.log = l && l[0] == '1'; }
++    { const char* c = getenv("LD_MSAA_CHECK"); g_ld_aa.check = c && c[0] == '1'; }
++    { const char* t = getenv("LD_AA_SELFTEST"); g_ld_aa.selftest = t && t[0] == '1'; }
++    fprintf(stderr, "[caps] 2-sample quality levels rgba8=%u fp16=%u r32f=%u d32s8=%u stencil-ref=%d "
++                    "sample-positions-tier=%d\n", levels[0], levels[1], levels[2], levels[3], g_ld_aa.stencil_ref,
++            g_ld_aa.sp_tier);
++    if (g_ld_aa.on && !g_ld_aa.fmt_ok[3]) {
++        fprintf(stderr, "[aa] LD_AA_DIAG2=1 refused: no 2-sample D32_FLOAT_S8X24_UINT; antialiased surfaces stay 2x1\n");
++        g_ld_aa.on = 0;
++    }
++    fprintf(stderr, "[aa] 2x MSAA on the diagonal (issue #120): %s\n",
++            g_ld_aa.on ? "on (LD_AA_DIAG2=1)" : "off (2x1 grid; LD_AA_DIAG2=1 turns it on)");
++}
++
+ static void ld_caps_init(void)
+ {
++    ld_aa_caps_init();   /* KZ2 patch 6113 */
+     memset(&g_ld_caps, 0, sizeof(g_ld_caps));
+     if (getenv("LD_NO_PSO_STREAM")) {
+         fprintf(stderr, "[caps] LD_NO_PSO_STREAM: depth bounds and per-face stencil masks off\n");
+@@ -5599,6 +5667,20 @@
+  * RTVs follow the surfaces'. */
+ #define SRV_ISNAT_BASE     SRV_CPU_HEAP_SLOTS
+ #define LD_RTV_ISNAT_BASE  (LD_SWAP_BUFFERS + MAX_SURFACES)
++/* KZ2 patch 6113: per surface slot, the 2-sample companion's RTV and SRV; per zeta slot, its DSV, its depth and stencil
++ * SRVs and the layout zeta's stencil SRV; and a few for the start-up self-test. All after 2302's companions. */
++#define SRV_AAMS_BASE      (SRV_CPU_HEAP_SLOTS + MAX_SURFACES)
++#define SRV_AAZ_BASE       (SRV_AAMS_BASE + MAX_SURFACES)
++#define SRV_AAZS_BASE      (SRV_AAZ_BASE + MAX_SURFACES)
++#define SRV_AAZLS_BASE     (SRV_AAZS_BASE + MAX_SURFACES)
++#define SRV_AATEST_BASE    (SRV_AAZLS_BASE + MAX_SURFACES)
++#define SRV_AA_END         (SRV_AATEST_BASE + 8)
++#define LD_RTV_AAMS_BASE   (LD_SWAP_BUFFERS + 2 * MAX_SURFACES)
++#define LD_RTV_AATEST      (LD_RTV_AAMS_BASE + MAX_SURFACES)
++#define LD_RTV_AA_END      (LD_RTV_AATEST + 2)
++#define LD_DSV_AAMS_BASE   (1 + MAX_SURFACES)
++#define LD_DSV_AATEST      (LD_DSV_AAMS_BASE + MAX_SURFACES)
++#define LD_DSV_AA_END      (LD_DSV_AATEST + 2)
+ static ID3D12RootSignature* g_is_rs;
+ static struct { DXGI_FORMAT fmt; ID3D12PipelineState* pso; } g_is_pso[4];
+ static int g_is_failed;
+@@ -5780,6 +5862,7 @@
+ static ID3D12Resource* ld_is_down(u32 si)
+ {
+     surface_t* s = &g.surfaces[si];
++    ld_aa_sync(si, RSX_AA_EV_WRITEBACK);   /* KZ2 patch 6113: the guest's view is the layout form */
+     if (!ld_iscale_on()) return s->tex;
+     ID3D12Resource* nat = ld_is_nat(si);
+     if (!nat) return NULL;
+@@ -5843,6 +5926,7 @@
+     g.upload_used = start + pitch * rows;
+     /* KZ2 patch 2302: a scaled surface takes the guest's rows in its native companion, expanded below. */
+     const u32 si = (u32)(s - g.surfaces);
++    ld_aa_sync(si, RSX_AA_EV_GUEST_WRITE);   /* KZ2 patch 6113: the rows land in the layout form */
+     ID3D12Resource* dres = ld_iscale_on() ? ld_is_nat(si) : s->tex;
+     if (!dres) return 0;
+     D3D12_RESOURCE_BARRIER b = {0};
+@@ -5946,6 +6030,7 @@
+     const u32 y0 = b0 <= s->offset ? 0u : (u32)((b0 - s->offset) / gp);
+     u64 y1 = (b1 - s->offset + gp - 1u) / gp;
+     if (y1 > s->h) y1 = s->h;
++    ld_aa_sync((u32)(s - g.surfaces), RSX_AA_EV_SPU_WRITE);   /* KZ2 patch 6113 */
+     const int ok = ld_gv_upload_rows(s, y0, (u32)y1);
+     if (ok) {
+         if (ld_gv_enabled()) ld_gv_baseline(s);
+@@ -6880,6 +6965,8 @@
+     for (u32 j = 0; j < LD_SWIN_PER; j++)   /* windows are sized and typed for the old resource */
+         if (s->swin[j].tex) { retire_texture(s->swin[j].tex); s->swin[j].tex = NULL; }
+     if (s->nat) { retire_texture(s->nat); s->nat = NULL; s->nat_src = NULL; }   /* KZ2 patch 2302: as the windows */
++    if (s->ms) { retire_texture(s->ms); s->ms = NULL; s->ms_src = NULL; }   /* KZ2 patch 6113: made again on need */
++    s->aa_state = RSX_AA_SAME;
+     s->tex = replacement;
+     s->location = location; s->offset = offset; s->w = want_w; s->h = want_h;
+     s->phys_w = phys.w; s->phys_h = phys.h;   /* KZ2 patch 2300 */
+@@ -6945,6 +7032,7 @@
+     if (w > s->w || h > s->h) return -1;
+     const u32 sb = s->fmt == DXGI_FORMAT_R16G16B16A16_FLOAT ? 8u : 4u;   /* the surface formats live-draw creates */
+     const u32 tb = ld_tex_texel_bytes(t->format);
++    ld_aa_sync(si, RSX_AA_EV_TEX_READ);   /* KZ2 patch 6113 */
+     if (t->dimension != 2u || t->cubemap || !(t->format & TEX_FMT_LINEAR) || !s->pitch ||
+         t->pitch != s->pitch || tb != sb) {
+         if (dbg) {
+@@ -7037,6 +7125,7 @@
+ {
+     surface_t* s = &g.surfaces[slot];
+     if (!s->tex) return SRV_WHITE;
++    ld_aa_sync(slot, RSX_AA_EV_SELF_READ);   /* KZ2 patch 6113: the copy is of the layout form */
+     D3D12_RESOURCE_BARRIER b[2] = {0};
+     for (int k = 0; k < 2; k++) {
+         b[k].Type = D3D12_RESOURCE_BARRIER_TYPE_TRANSITION;
+@@ -7148,6 +7237,8 @@
+ static int ld_downsample(u32 si, u32 sx, u32 sy, u32 k,
+                          u32 di, u32 dx, u32 dy, u32 w, u32 h)
+ {
++    ld_aa_sync(si, RSX_AA_EV_COPY_SRC);   /* KZ2 patch 6113 */
++    ld_aa_sync(di, RSX_AA_EV_COPY_DST);
+     const DXGI_FORMAT fmt = g.surfaces[di].fmt;
+     /* KZ2 patch 2302: origins and the rect in physical texels; the k x k box per destination texel stays k x k (both
+      * surfaces are at the same scale). The identity at the native scale. */
+@@ -7369,6 +7460,8 @@
+     surface_t* s = &g.surfaces[si];
+     surface_t* d = &g.surfaces[di];
+     if (!s->tex || !d->tex || !s->w || !s->h || !dw || !dh) return 0;
++    ld_aa_sync(si, RSX_AA_EV_COPY_SRC);   /* KZ2 patch 6113 */
++    ld_aa_sync(di, RSX_AA_EV_COPY_DST);
+     ID3D12PipelineState* pso = ld_scaled_blit_pso(d->fmt);
+     if (!pso) return 0;
+     u32 slots[SRV_TABLE_SIZE];
+@@ -7476,6 +7569,8 @@
+         ld_surface_note_write(slot, LD_SURFACE_WRITE_COPY);
+         return 1;
+     }
++    ld_aa_sync((u32)si, RSX_AA_EV_COPY_SRC);   /* KZ2 patch 6113 */
++    ld_aa_sync(slot, RSX_AA_EV_COPY_DST);
+     ID3D12Resource* s = g.surfaces[si].tex;
+     D3D12_RESOURCE_BARRIER b[2] = {0};
+     for (int q = 0; q < 2; q++) {
+@@ -7542,6 +7637,8 @@
+     }
+     if (di == si) return -4;
+     if (g.surfaces[di].fmt != g.surfaces[si].fmt) return -5;
++    ld_aa_sync((u32)si, RSX_AA_EV_COPY_SRC);   /* KZ2 patch 6113 */
++    ld_aa_sync((u32)di, RSX_AA_EV_COPY_DST);
+     ID3D12Resource* src = g.surfaces[si].tex;
+     ID3D12Resource* dst = g.surfaces[di].tex;
+     D3D12_RESOURCE_BARRIER b[2] = {0};
+@@ -7737,6 +7834,8 @@
+             g_upchk_snap_ret++;   /* patch 6032 */
+             old->snapshot = NULL;
+         }
++        if (old->ms) { retire_texture(old->ms); old->ms = NULL; old->ms_src = NULL; }   /* KZ2 patch 6113 */
++        old->aa_state = RSX_AA_SAME;
+     }
+ 
+     D3D12_HEAP_PROPERTIES hp = {0};
+@@ -7831,6 +7930,964 @@
+     return 1 + slot;
+ }
+ 
++/* ===== KZ2 patch 6113: 2x MSAA on the RSX's diagonal (issue #120; switch LD_AA_DIAG2=1, default off).
++ * Design: docs/in-progress/design-issue120-2026-11-30.md (steps 1-6); the pure parts and their host test are in
++ * rsx_aa_samples.h (patch 2303, tools/runtime/test_aa_samples.sh).
++ *
++ * Killzone 2 renders its scene into DIAGONAL_CENTERED_2 targets and resolves them itself. Live-draw keeps such a target
++ * at its sample size (2W x H) and, without this patch, rasterises straight into it: the two samples of a pixel are a
++ * horizontal pair at the pixel's mid-height, so a near-horizontal edge covers both or neither and the game's resolve
++ * cannot smooth it, and the fragment program runs once per sample. With the switch on, each such surface (and its zeta)
++ * gets a 2-sample companion, "ms", W x H pixels at the internal scale with the host's standard 2-sample positions,
++ * which is what draws and clears render into: coverage and depth are tested on the diagonal pair and the fragment
++ * program runs once per pixel, as on the RSX (ASSUMPTION on the direction and the memory order: rsx_aa_samples.h).
++ * The surface's own resource, "tex", stays the guest's layout form (2W x H samples, sample k of pixel x at column
++ * 2x + k, times the internal scale): every texture bind, copy, write-back, guest or SPU upload and 1x binding of the
++ * same memory reads or writes tex exactly as before. ld_aa_sync / ld_aa_zsync convert between the two forms only when
++ * the form an operation touches is stale (the header's state machine): an unresolve (ms -> tex) before a read of a
++ * surface drawn since, a resolve-in (tex -> ms) before a draw into a surface written outside draws since. Both are
++ * exact copies (one sample to one texel, never blended), so what the game reads back is what its draws produced.
++ * Depth: the zeta snapshot (patch 2022, the depth textures) reads ms straight into the R32F snapshot; a 1x binding of an
++ * antialiased zeta unresolves depth and stencil into the 1x zeta (SV_StencilRef when the device has it, else one depth
++ * pass and eight per-bit stencil passes, RPCS3's method in VKResolveHelper.h, read, not copied).
++ * Refusals: a format without 2-sample support keeps the 1-sample path for its surfaces; a pipeline or companion that
++ * cannot be made turns the path off for the session after unresolving everything drawn so far (one log line).
++ * ENHANCEMENT: none; this is the PS3's own rasterisation. Off: nothing here runs and every 1-sample key is unchanged. */
++static int  g_ph_cur;   /* patch 6052 (defined with the pre-HUD tap below) */
++static ID3D12RootSignature* g_aa_rs;
++static ID3D12PipelineState* g_aa_pso_unres[3];   /* per colour format (ld_aa_fmt_index): ms -> layout */
++static ID3D12PipelineState* g_aa_pso_resin[3];   /* layout -> ms */
++static ID3D12PipelineState* g_aa_pso_zun[10];    /* [0] depth + SV_StencilRef, [1] depth (stencil 0), [2 + b] bit b */
++static ID3D12PipelineState* g_aa_pso_zin[10];
++static ID3D12PipelineState* g_aa_pso_zsnap;      /* ms depth -> R32F snapshot (compute) */
++static ID3D12PipelineState* g_aa_pso_tri;        /* self-test: the reference triangle, white, into a 2-sample RGBA8 */
++
++static int ld_aa_fmt_index(DXGI_FORMAT f)
++{
++    switch (f) {
++    case DXGI_FORMAT_R8G8B8A8_UNORM: return 0;
++    case DXGI_FORMAT_R16G16B16A16_FLOAT: return 1;
++    case DXGI_FORMAT_R32_FLOAT: return 2;
++    default: return -1;
++    }
++}
++
++/* The four conversion shaders. Index expressions come from rsx_aa_samples.h (RSX_AA_XSTR of the same macros the host
++ * test checks); SX, SY (internal scale) and GX, GY (sample grid) are compile-time defines. */
++#define LD_AA_HLSL_VS \
++    "float4 vs(uint id : SV_VertexID) : SV_Position {\n" \
++    "    float2 t = float2((id << 1) & 2, id & 2);\n" \
++    "    return float4(t * float2(2, -2) + float2(-1, 1), 0, 1);\n" \
++    "}\n"
++/* layout texel u -> ms pixel q, sample k */
++#define LD_AA_HLSL_INV \
++    "    uint2 q = uint2(" RSX_AA_XSTR(RSX_AA_INV_P(u.x, SX, GX)) ", " RSX_AA_XSTR(RSX_AA_INV_P(u.y, SY, GY)) ");\n" \
++    "    uint2 c = uint2(" RSX_AA_XSTR(RSX_AA_INV_C(u.x, SX, GX)) ", " RSX_AA_XSTR(RSX_AA_INV_C(u.y, SY, GY)) ");\n" \
++    "    uint k = " RSX_AA_XSTR(RSX_AA_INDEX(c.x, c.y, GX)) ";\n"
++/* ms pixel q, sample k -> layout texel u */
++#define LD_AA_HLSL_FWD \
++    "    uint2 c = uint2(" RSX_AA_XSTR(RSX_AA_CELL_X(k, GX)) ", " RSX_AA_XSTR(RSX_AA_CELL_Y(k, GX)) ");\n" \
++    "    uint2 u = uint2(" RSX_AA_XSTR(RSX_AA_FWD(q.x, c.x, SX, GX)) ", " RSX_AA_XSTR(RSX_AA_FWD(q.y, c.y, SY, GY)) ");\n"
++static const char g_aa_src_unresolve[] =
++    "Texture2DMS<float4> ms : register(t0);\n" LD_AA_HLSL_VS
++    "float4 ps(float4 p : SV_Position) : SV_Target {\n"
++    "    uint2 u = uint2(p.xy);\n" LD_AA_HLSL_INV
++    "    return ms.Load(int2(q), k);\n"
++    "}\n";
++static const char g_aa_src_resolve_in[] =
++    "Texture2D<float4> lay : register(t0);\n" LD_AA_HLSL_VS
++    "float4 ps(float4 p : SV_Position, uint k : SV_SampleIndex) : SV_Target {\n"
++    "    uint2 q = uint2(p.xy);\n" LD_AA_HLSL_FWD
++    "    return lay.Load(int3(u, 0));\n"
++    "}\n";
++static const char g_aa_src_zunresolve[] =
++    "Texture2DMS<float> d : register(t0);\n"
++    "Texture2DMS<uint2> st : register(t1);\n"
++    "cbuffer c0 : register(b0) { uint bit; uint pad0; uint pad1; uint pad2; };\n" LD_AA_HLSL_VS
++    "void at(float4 p, out uint2 qo, out uint ko) {\n"
++    "    uint2 u = uint2(p.xy);\n" LD_AA_HLSL_INV
++    "    qo = q; ko = k;\n"
++    "}\n"
++    "float ps_d(float4 p : SV_Position) : SV_Depth { uint2 q; uint k; at(p, q, k); return d.Load(int2(q), k); }\n"
++    "float ps_ref(float4 p : SV_Position, out uint s : SV_StencilRef) : SV_Depth {\n"
++    "    uint2 q; uint k; at(p, q, k); s = st.Load(int2(q), k).y; return d.Load(int2(q), k);\n"
++    "}\n"
++    "void ps_bit(float4 p : SV_Position) {\n"
++    "    uint2 q; uint k; at(p, q, k); if (((st.Load(int2(q), k).y >> bit) & 1u) == 0u) discard;\n"
++    "}\n";
++static const char g_aa_src_zresolve_in[] =
++    "Texture2D<float> d : register(t0);\n"
++    "Texture2D<uint2> st : register(t1);\n"
++    "cbuffer c0 : register(b0) { uint bit; uint pad0; uint pad1; uint pad2; };\n" LD_AA_HLSL_VS
++    "uint2 at(float4 p, uint k) {\n"
++    "    uint2 q = uint2(p.xy);\n" LD_AA_HLSL_FWD
++    "    return u;\n"
++    "}\n"
++    "float ps_d(float4 p : SV_Position, uint k : SV_SampleIndex) : SV_Depth { return d.Load(int3(at(p, k), 0)); }\n"
++    "float ps_ref(float4 p : SV_Position, uint k : SV_SampleIndex, out uint s : SV_StencilRef) : SV_Depth {\n"
++    "    uint2 u = at(p, k); s = st.Load(int3(u, 0)).y; return d.Load(int3(u, 0));\n"
++    "}\n"
++    "void ps_bit(float4 p : SV_Position, uint k : SV_SampleIndex) {\n"
++    "    if (((st.Load(int3(at(p, k), 0)).y >> bit) & 1u) == 0u) discard;\n"
++    "}\n";
++static const char g_aa_src_zsnap[] =
++    "Texture2DMS<float> d : register(t0);\n"
++    "RWTexture2D<float> o : register(u0);\n"
++    "cbuffer snapshot_size : register(b0) { uint width; uint height; };\n"
++    "[numthreads(8, 8, 1)]\n"
++    "void main(uint3 id : SV_DispatchThreadID) {\n"
++    "    if (id.x >= width || id.y >= height) return;\n"
++    "    uint2 u = id.xy;\n" LD_AA_HLSL_INV
++    "    o[id.xy] = d.Load(int2(q), k);\n"
++    "}\n";
++
++static ID3DBlob* ld_aa_compile(const char* src, const char* entry, const char* target)
++{
++    rsx_aa_mode_info m;
++    rsx_aa_mode_get(RSX_AA_DIAGONAL_CENTERED_2, &m);
++    char sx[16], sy[16], gx[16], gy[16];
++    snprintf(sx, sizeof sx, "%uu", g_ld_iscale.x); snprintf(sy, sizeof sy, "%uu", g_ld_iscale.y);
++    snprintf(gx, sizeof gx, "%uu", m.grid.x); snprintf(gy, sizeof gy, "%uu", m.grid.y);
++    const D3D_SHADER_MACRO defs[] = { { "SX", sx }, { "SY", sy }, { "GX", gx }, { "GY", gy }, { NULL, NULL } };
++    ID3DBlob* b = NULL; ID3DBlob* err = NULL;
++    const HRESULT hr = D3DCompile(src, strlen(src), "aa_diag2", defs, NULL, entry, target,
++                                  D3DCOMPILE_OPTIMIZATION_LEVEL3, 0, &b, &err);
++    if (FAILED(hr) || !b) {
++        fprintf(stderr, "[aa] shader %s (%s) failed hr=0x%08lX: %s\n", entry, target, (unsigned long)hr,
++                err ? (const char*)err->lpVtbl->GetBufferPointer(err) : "-");
++        if (b) b->lpVtbl->Release(b);
++        b = NULL;
++    }
++    if (err) err->lpVtbl->Release(err);
++    return b;
++}
++
++/* A conversion pipeline: colour (rt != UNKNOWN) or depth (zmode 1: depth write + stencil REPLACE with the PS's
++ * reference or the list's; zmode 2: stencil only, write mask wmask). samples 2 = the standard 2-sample pattern. */
++static ID3D12PipelineState* ld_aa_gpso(ID3DBlob* vs, ID3DBlob* ps, DXGI_FORMAT rt, u32 samples, int zmode, u8 wmask)
++{
++    if (!vs || !ps || !g_aa_rs) return NULL;
++    D3D12_GRAPHICS_PIPELINE_STATE_DESC pd;
++    memset(&pd, 0, sizeof pd);
++    pd.pRootSignature = g_aa_rs;
++    pd.VS.pShaderBytecode = vs->lpVtbl->GetBufferPointer(vs); pd.VS.BytecodeLength = vs->lpVtbl->GetBufferSize(vs);
++    pd.PS.pShaderBytecode = ps->lpVtbl->GetBufferPointer(ps); pd.PS.BytecodeLength = ps->lpVtbl->GetBufferSize(ps);
++    pd.SampleMask = 0xFFFFFFFFu;
++    pd.RasterizerState.FillMode = D3D12_FILL_MODE_SOLID;
++    pd.RasterizerState.CullMode = D3D12_CULL_MODE_NONE;
++    pd.RasterizerState.DepthClipEnable = TRUE;
++    pd.PrimitiveTopologyType = D3D12_PRIMITIVE_TOPOLOGY_TYPE_TRIANGLE;
++    if (rt != DXGI_FORMAT_UNKNOWN) {
++        pd.NumRenderTargets = 1;
++        pd.RTVFormats[0] = rt;
++        pd.BlendState.RenderTarget[0].RenderTargetWriteMask = D3D12_COLOR_WRITE_ENABLE_ALL;
++    } else {
++        pd.DSVFormat = DXGI_FORMAT_D32_FLOAT_S8X24_UINT;
++        pd.DepthStencilState.DepthEnable = TRUE;
++        pd.DepthStencilState.DepthWriteMask = zmode == 1 ? D3D12_DEPTH_WRITE_MASK_ALL : D3D12_DEPTH_WRITE_MASK_ZERO;
++        pd.DepthStencilState.DepthFunc = D3D12_COMPARISON_FUNC_ALWAYS;
++        pd.DepthStencilState.StencilEnable = TRUE;
++        pd.DepthStencilState.StencilReadMask = 0xFF;
++        pd.DepthStencilState.StencilWriteMask = wmask;
++        D3D12_DEPTH_STENCILOP_DESC op;
++        op.StencilFailOp = D3D12_STENCIL_OP_KEEP; op.StencilDepthFailOp = D3D12_STENCIL_OP_KEEP;
++        op.StencilPassOp = D3D12_STENCIL_OP_REPLACE; op.StencilFunc = D3D12_COMPARISON_FUNC_ALWAYS;
++        pd.DepthStencilState.FrontFace = op; pd.DepthStencilState.BackFace = op;
++    }
++    pd.SampleDesc.Count = samples;
++    pd.SampleDesc.Quality = samples > 1u ? LD_AA_STD_PATTERN : 0u;
++    ID3D12PipelineState* pso = NULL;
++    const HRESULT hr = g.dev->lpVtbl->CreateGraphicsPipelineState(g.dev, &pd, &IID_ID3D12PipelineState, (void**)&pso);
++    if (FAILED(hr)) {
++        fprintf(stderr, "[aa] pipeline rt=%u samples=%u zmode=%d failed hr=0x%08lX\n", (unsigned)rt, samples, zmode,
++                (unsigned long)hr);
++        return NULL;
++    }
++    return pso;
++}
++
++static int ld_aa_root_signature(void)
++{
++    if (g_aa_rs) return 1;
++    D3D12_DESCRIPTOR_RANGE range = {0};
++    range.RangeType = D3D12_DESCRIPTOR_RANGE_TYPE_SRV;
++    range.NumDescriptors = 2;
++    D3D12_ROOT_PARAMETER rp[2];
++    memset(rp, 0, sizeof rp);
++    rp[0].ParameterType = D3D12_ROOT_PARAMETER_TYPE_32BIT_CONSTANTS;
++    rp[0].Constants.Num32BitValues = 4;
++    rp[0].ShaderVisibility = D3D12_SHADER_VISIBILITY_ALL;
++    rp[1].ParameterType = D3D12_ROOT_PARAMETER_TYPE_DESCRIPTOR_TABLE;
++    rp[1].DescriptorTable.NumDescriptorRanges = 1;
++    rp[1].DescriptorTable.pDescriptorRanges = &range;
++    rp[1].ShaderVisibility = D3D12_SHADER_VISIBILITY_PIXEL;
++    D3D12_ROOT_SIGNATURE_DESC rsd = {0};
++    rsd.NumParameters = 2; rsd.pParameters = rp;
++    ID3DBlob* sig = NULL; ID3DBlob* err = NULL;
++    HRESULT hr = D3D12SerializeRootSignature(&rsd, D3D_ROOT_SIGNATURE_VERSION_1, &sig, &err);
++    if (err) err->lpVtbl->Release(err);
++    if (SUCCEEDED(hr)) {
++        hr = g.dev->lpVtbl->CreateRootSignature(g.dev, 0, sig->lpVtbl->GetBufferPointer(sig),
++                sig->lpVtbl->GetBufferSize(sig), &IID_ID3D12RootSignature, (void**)&g_aa_rs);
++        sig->lpVtbl->Release(sig);
++    }
++    if (FAILED(hr)) { g_aa_rs = NULL; fprintf(stderr, "[aa] root signature failed hr=0x%08lX\n", (unsigned long)hr); }
++    return g_aa_rs != NULL;
++}
++
++/* Every pipeline of the path, made once after the internal scale is set (ld_iscale_activate). A colour format whose
++ * pipelines fail keeps the 1-sample path; depth pipelines failing turn the path off. */
++static void ld_aa_init(void)
++{
++    if (!g_ld_aa.on) return;
++    static const DXGI_FORMAT cf[3] = { DXGI_FORMAT_R8G8B8A8_UNORM, DXGI_FORMAT_R16G16B16A16_FLOAT, DXGI_FORMAT_R32_FLOAT };
++    int ok = ld_aa_root_signature();
++    ID3DBlob* vs = ok ? ld_aa_compile(g_aa_src_unresolve, "vs", "vs_5_0") : NULL;
++    ID3DBlob* ps_un = vs ? ld_aa_compile(g_aa_src_unresolve, "ps", "ps_5_0") : NULL;
++    ID3DBlob* ps_in = vs ? ld_aa_compile(g_aa_src_resolve_in, "ps", "ps_5_0") : NULL;
++    for (int f = 0; f < 3; f++) {
++        if (!g_ld_aa.fmt_ok[f]) continue;
++        g_aa_pso_unres[f] = ld_aa_gpso(vs, ps_un, cf[f], 1u, 0, 0);
++        g_aa_pso_resin[f] = ld_aa_gpso(vs, ps_in, cf[f], 2u, 0, 0);
++        if (!g_aa_pso_unres[f] || !g_aa_pso_resin[f]) {
++            fprintf(stderr, "[aa] format %u keeps the 2x1 grid (pipelines failed)\n", (unsigned)cf[f]);
++            g_ld_aa.fmt_ok[f] = 0;
++        }
++    }
++    if (ps_un) ps_un->lpVtbl->Release(ps_un);
++    if (ps_in) ps_in->lpVtbl->Release(ps_in);
++    /* depth and stencil */
++    const char* const zsrc[2] = { g_aa_src_zunresolve, g_aa_src_zresolve_in };
++    ID3D12PipelineState** const zp[2] = { g_aa_pso_zun, g_aa_pso_zin };
++    for (int d = 0; d < 2 && ok; d++) {
++        const u32 n = d ? 2u : 1u;
++        if (g_ld_aa.stencil_ref) {
++            ID3DBlob* p = ld_aa_compile(zsrc[d], "ps_ref", "ps_5_1");
++            zp[d][0] = ld_aa_gpso(vs, p, DXGI_FORMAT_UNKNOWN, n, 1, 0xFF);
++            if (p) p->lpVtbl->Release(p);
++            if (!zp[d][0]) g_ld_aa.stencil_ref = 0;   /* fall back to the per-bit passes */
++        }
++        if (!g_ld_aa.stencil_ref) {
++            ID3DBlob* pd = ld_aa_compile(zsrc[d], "ps_d", "ps_5_0");
++            ID3DBlob* pb = ld_aa_compile(zsrc[d], "ps_bit", "ps_5_0");
++            zp[d][1] = ld_aa_gpso(vs, pd, DXGI_FORMAT_UNKNOWN, n, 1, 0xFF);
++            for (u32 b = 0; b < 8u; b++) zp[d][2 + b] = ld_aa_gpso(vs, pb, DXGI_FORMAT_UNKNOWN, n, 2, (u8)(1u << b));
++            if (pd) pd->lpVtbl->Release(pd);
++            if (pb) pb->lpVtbl->Release(pb);
++            for (u32 b = 1; b < 10u; b++) if (!zp[d][b]) ok = 0;
++        }
++    }
++    if (ok && g.depth_snapshot_rootsig) {
++        ID3DBlob* cs = ld_aa_compile(g_aa_src_zsnap, "main", "cs_5_0");
++        if (cs) {
++            D3D12_COMPUTE_PIPELINE_STATE_DESC cd = {0};
++            cd.pRootSignature = g.depth_snapshot_rootsig;
++            cd.CS.pShaderBytecode = cs->lpVtbl->GetBufferPointer(cs); cd.CS.BytecodeLength = cs->lpVtbl->GetBufferSize(cs);
++            if (FAILED(g.dev->lpVtbl->CreateComputePipelineState(g.dev, &cd, &IID_ID3D12PipelineState,
++                                                                 (void**)&g_aa_pso_zsnap)))
++                g_aa_pso_zsnap = NULL;
++            cs->lpVtbl->Release(cs);
++        }
++    }
++    if (!g_aa_pso_zsnap) ok = 0;
++    if (vs) vs->lpVtbl->Release(vs);
++    if (!ok || (!g_aa_pso_unres[0] && !g_aa_pso_unres[1] && !g_aa_pso_unres[2])) {
++        fprintf(stderr, "[aa] LD_AA_DIAG2=1 refused: conversion pipelines failed; antialiased surfaces stay 2x1\n");
++        g_ld_aa.on = 0;
++        return;
++    }
++    fprintf(stderr, "[aa] ready: formats rgba8=%d fp16=%d r32f=%d, stencil %s, internal scale %ux%u\n",
++            g_aa_pso_unres[0] != NULL, g_aa_pso_unres[1] != NULL, g_aa_pso_unres[2] != NULL,
++            g_ld_aa.stencil_ref ? "SV_StencilRef" : "8 per-bit passes", g_ld_iscale.x, g_ld_iscale.y);
++}
++
++/* ---- the conversion passes ---- */
++static D3D12_GPU_DESCRIPTOR_HANDLE ld_aa_table(u32 srv0, u32 srv1)
++{
++    u32 slots[SRV_TABLE_SIZE];
++    for (u32 i = 0; i < SRV_TABLE_SIZE; i++) slots[i] = SRV_WHITE;
++    slots[0] = srv0; slots[1] = srv1;
++    D3D12_GPU_DESCRIPTOR_HANDLE table = srv_table(slots);
++    if (!table.ptr) {   /* ring full: as the draw path, submit and reuse the ring */
++        ld_flush(LD_FLUSH_DESCRIPTOR_RING);
++        if (!g.ready) return table;
++        g.srv_ring_used = 0; g_srv_desc_gen++;
++        g.smp_ring_used = 0;
++        table = srv_table(slots);
++    }
++    return table;
++}
++static void ld_aa_barrier(ID3D12Resource* r, D3D12_RESOURCE_STATES a, D3D12_RESOURCE_STATES b)
++{
++    D3D12_RESOURCE_BARRIER x = {0};
++    x.Type = D3D12_RESOURCE_BARRIER_TYPE_TRANSITION;
++    x.Transition.pResource = r;
++    x.Transition.Subresource = D3D12_RESOURCE_BARRIER_ALL_SUBRESOURCES;
++    x.Transition.StateBefore = a; x.Transition.StateAfter = b;
++    g.list->lpVtbl->ResourceBarrier(g.list, 1, &x);
++}
++/* Source src (state src_state, restored by ld_aa_pass_end) through SRVs srv0, srv1, into rtv or dsv, w x h. */
++static int ld_aa_pass_begin(ID3D12Resource* src, D3D12_RESOURCE_STATES src_state, u32 srv0, u32 srv1,
++                            const D3D12_CPU_DESCRIPTOR_HANDLE* rtv, const D3D12_CPU_DESCRIPTOR_HANDLE* dsv, u32 w, u32 h)
++{
++    if (!src || !g_aa_rs) return 0;
++    const D3D12_GPU_DESCRIPTOR_HANDLE table = ld_aa_table(srv0, srv1);
++    if (!table.ptr) return 0;
++    if (src_state != D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE)
++        ld_aa_barrier(src, src_state, D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE);
++    g.list->lpVtbl->OMSetRenderTargets(g.list, rtv ? 1u : 0u, rtv, FALSE, dsv);
++    ID3D12DescriptorHeap* heaps[] = {g.srv_heap, g.smp_heap};
++    g.list->lpVtbl->SetDescriptorHeaps(g.list, 2, heaps);
++    g.list->lpVtbl->SetGraphicsRootSignature(g.list, g_aa_rs);
++    g.list->lpVtbl->SetGraphicsRootDescriptorTable(g.list, 1, table);
++    LD_SM_INVALIDATE();   /* own PSO, root signature, heaps, targets, viewport: the next draw re-records all */
++    const D3D12_VIEWPORT vp = { 0.0f, 0.0f, (float)w, (float)h, 0.0f, 1.0f };
++    const D3D12_RECT sc = { 0, 0, (LONG)w, (LONG)h };
++    g.list->lpVtbl->RSSetViewports(g.list, 1, &vp);
++    g.list->lpVtbl->RSSetScissorRects(g.list, 1, &sc);
++    g.list->lpVtbl->IASetPrimitiveTopology(g.list, D3D_PRIMITIVE_TOPOLOGY_TRIANGLELIST);
++    return 1;
++}
++static void ld_aa_pass_draw(ID3D12PipelineState* pso, u32 c0, UINT stencil_ref)
++{
++    const u32 c[4] = { c0, 0, 0, 0 };
++    g.list->lpVtbl->SetPipelineState(g.list, pso);
++    g.list->lpVtbl->SetGraphicsRoot32BitConstants(g.list, 0, 4, c, 0);
++    g.list->lpVtbl->OMSetStencilRef(g.list, stencil_ref);
++    g.list->lpVtbl->DrawInstanced(g.list, 3, 1, 0, 0);
++}
++static void ld_aa_pass_end(ID3D12Resource* src, D3D12_RESOURCE_STATES src_state)
++{
++    if (src_state != D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE)
++        ld_aa_barrier(src, D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE, src_state);
++}
++
++/* Colour ms (SRV ms_srv) -> layout target dst_rtv of fmt, layout extent w x h. */
++static int ld_aa_unresolve_res(ID3D12Resource* ms, u32 ms_srv, D3D12_CPU_DESCRIPTOR_HANDLE dst_rtv, DXGI_FORMAT fmt,
++                               u32 w, u32 h)
++{
++    const int fi = ld_aa_fmt_index(fmt);
++    if (fi < 0 || !g_aa_pso_unres[fi]) return 0;
++    if (!ld_aa_pass_begin(ms, D3D12_RESOURCE_STATE_RENDER_TARGET, ms_srv, SRV_WHITE, &dst_rtv, NULL, w, h)) return 0;
++    ld_aa_pass_draw(g_aa_pso_unres[fi], 0, 0);
++    ld_aa_pass_end(ms, D3D12_RESOURCE_STATE_RENDER_TARGET);
++    return 1;
++}
++/* Colour layout (SRV lay_srv) -> ms target ms_rtv of fmt, pixel extent w x h. */
++static int ld_aa_resolve_in_res(ID3D12Resource* lay, u32 lay_srv, D3D12_CPU_DESCRIPTOR_HANDLE ms_rtv, DXGI_FORMAT fmt,
++                                u32 w, u32 h)
++{
++    const int fi = ld_aa_fmt_index(fmt);
++    if (fi < 0 || !g_aa_pso_resin[fi]) return 0;
++    if (!ld_aa_pass_begin(lay, D3D12_RESOURCE_STATE_RENDER_TARGET, lay_srv, SRV_WHITE, &ms_rtv, NULL, w, h)) return 0;
++    ld_aa_pass_draw(g_aa_pso_resin[fi], 0, 0);
++    ld_aa_pass_end(lay, D3D12_RESOURCE_STATE_RENDER_TARGET);
++    return 1;
++}
++/* Depth and stencil: src (DEPTH_WRITE; depth SRV d_srv, stencil SRV s_srv) into dsv, extent w x h; to_ms picks the
++ * resolve-in pipelines (sample rate, 2-sample DSV), else the unresolve ones. */
++static int ld_aa_zconvert(ID3D12Resource* src, D3D12_RESOURCE_STATES src_state, u32 d_srv, u32 s_srv,
++                          D3D12_CPU_DESCRIPTOR_HANDLE dsv, u32 w, u32 h, int to_ms)
++{
++    ID3D12PipelineState** const p = to_ms ? g_aa_pso_zin : g_aa_pso_zun;
++    if (g_ld_aa.stencil_ref ? !p[0] : !p[1]) return 0;
++    if (!ld_aa_pass_begin(src, src_state, d_srv, s_srv, NULL, &dsv, w, h)) return 0;
++    if (g_ld_aa.stencil_ref) ld_aa_pass_draw(p[0], 0, 0);
++    else {
++        ld_aa_pass_draw(p[1], 0, 0);   /* depth, stencil to 0 */
++        for (u32 b = 0; b < 8u; b++) ld_aa_pass_draw(p[2 + b], b, 0xFFu);   /* then each set bit */
++    }
++    ld_aa_pass_end(src, src_state);
++    return 1;
++}
++
++/* ---- the companions ---- */
++static void ld_aa_create_log(const char* what, u32 location, u32 offset, u32 w, u32 h, HRESULT hr)
++{
++    static u32 n;
++    if (n++ < 16)
++        fprintf(stderr, "[aa] %s %u:0x%X %ux%u%s hr=0x%08lX frame %u\n", what, location, offset, w, h,
++                FAILED(hr) ? " FAILED" : "", (unsigned long)hr, g_ld_frames);
++}
++/* The 2-sample companion of colour surface i (made, or made again for a new tex). 0 = none: refused format, odd
++ * extent, or a failed create (the caller refuses the path). */
++static int ld_aa_surface_ms(u32 i)
++{
++    surface_t* s = &g.surfaces[i];
++    if (!s->tex) return 0;
++    if (s->ms && s->ms_src == s->tex) return 1;
++    if (s->ms) { retire_texture(s->ms); s->ms = NULL; s->ms_src = NULL; }
++    const int fi = ld_aa_fmt_index(s->fmt);
++    if (fi < 0 || !g_ld_aa.fmt_ok[fi] || !g_aa_pso_unres[fi]) return 0;
++    rsx_aa_layout l;
++    const rsx_iscale_extent se = { s->w, s->h };
++    if (rsx_aa_layout_make(se, RSX_AA_DIAGONAL_CENTERED_2, ld_iscale(), &l) != RSX_ISCALE_OK ||
++        l.layout.w != s->phys_w || l.layout.h != s->phys_h) {
++        ld_aa_create_log("colour companion refused (extent)", s->location, s->offset, s->w, s->h, S_OK);
++        return 0;
++    }
++    D3D12_HEAP_PROPERTIES hp = {0}; hp.Type = D3D12_HEAP_TYPE_DEFAULT;
++    D3D12_RESOURCE_DESC rd = {0};
++    rd.Dimension = D3D12_RESOURCE_DIMENSION_TEXTURE2D;
++    rd.Width = l.ms.w; rd.Height = l.ms.h; rd.DepthOrArraySize = 1; rd.MipLevels = 1; rd.Format = s->fmt;
++    rd.SampleDesc.Count = 2; rd.SampleDesc.Quality = LD_AA_STD_PATTERN;
++    rd.Flags = D3D12_RESOURCE_FLAG_ALLOW_RENDER_TARGET;
++    D3D12_CLEAR_VALUE cv = {0}; cv.Format = s->fmt;
++    ID3D12Resource* ms = NULL;
++    const HRESULT hr = g.dev->lpVtbl->CreateCommittedResource(g.dev, &hp, D3D12_HEAP_FLAG_NONE, &rd,
++            D3D12_RESOURCE_STATE_RENDER_TARGET, &cv, &IID_ID3D12Resource, (void**)&ms);
++    ld_aa_create_log("colour companion", s->location, s->offset, l.ms.w, l.ms.h, hr);
++    if (FAILED(hr) || !ms) return 0;
++    LD_SM_INVALIDATE(), g.dev->lpVtbl->CreateRenderTargetView(g.dev, ms, NULL, rtv_handle(LD_RTV_AAMS_BASE + i));
++    srv_write(SRV_AAMS_BASE + i, ms);   /* the default view of a 2-sample texture: TEXTURE2DMS */
++    s->ms = ms; s->ms_src = s->tex; s->ms_w = l.ms.w; s->ms_h = l.ms.h;
++    s->aa_state = RSX_AA_LAYOUT_NEWER;   /* tex holds whatever the surface held: resolved in before the first draw */
++    return 1;
++}
++static void ld_aa_zsrv(u32 slot, ID3D12Resource* r, DXGI_FORMAT f, int ms, u32 plane)
++{
++    D3D12_SHADER_RESOURCE_VIEW_DESC sd = {0};
++    sd.Format = f;
++    sd.Shader4ComponentMapping = D3D12_DEFAULT_SHADER_4_COMPONENT_MAPPING;
++    if (ms) sd.ViewDimension = D3D12_SRV_DIMENSION_TEXTURE2DMS;
++    else { sd.ViewDimension = D3D12_SRV_DIMENSION_TEXTURE2D; sd.Texture2D.MipLevels = 1; sd.Texture2D.PlaneSlice = plane; }
++    ld_create_srv(g.dev, r, &sd, srv_cpu(slot));
++}
++/* The 2-sample companion of zeta zi, with its DSV and SRVs (and the stencil SRV of the 1x zeta). */
++static int ld_aa_zeta_ms(u32 zi)
++{
++    zdepth_t* z = &g.zdepths[zi];
++    if (!z->tex) return 0;
++    if (z->ms && z->ms_src == z->tex) return 1;
++    if (z->ms) { retire_texture(z->ms); z->ms = NULL; z->ms_src = NULL; }
++    rsx_aa_layout l;
++    const rsx_iscale_extent se = { z->w, z->h };
++    if (rsx_aa_layout_make(se, RSX_AA_DIAGONAL_CENTERED_2, ld_iscale(), &l) != RSX_ISCALE_OK ||
++        l.layout.w != z->phys_w || l.layout.h != z->phys_h) {
++        ld_aa_create_log("zeta companion refused (extent)", z->location, z->offset, z->w, z->h, S_OK);
++        return 0;
++    }
++    D3D12_HEAP_PROPERTIES hp = {0}; hp.Type = D3D12_HEAP_TYPE_DEFAULT;
++    D3D12_RESOURCE_DESC rd = {0};
++    rd.Dimension = D3D12_RESOURCE_DIMENSION_TEXTURE2D;
++    rd.Width = l.ms.w; rd.Height = l.ms.h; rd.DepthOrArraySize = 1; rd.MipLevels = 1;
++    rd.Format = DXGI_FORMAT_R32G8X24_TYPELESS;
++    rd.SampleDesc.Count = 2; rd.SampleDesc.Quality = LD_AA_STD_PATTERN;
++    rd.Flags = D3D12_RESOURCE_FLAG_ALLOW_DEPTH_STENCIL;
++    D3D12_CLEAR_VALUE cv = {0}; cv.Format = DXGI_FORMAT_D32_FLOAT_S8X24_UINT; cv.DepthStencil.Depth = 1.0f;
++    ID3D12Resource* ms = NULL;
++    const HRESULT hr = g.dev->lpVtbl->CreateCommittedResource(g.dev, &hp, D3D12_HEAP_FLAG_NONE, &rd,
++            D3D12_RESOURCE_STATE_DEPTH_WRITE, &cv, &IID_ID3D12Resource, (void**)&ms);
++    ld_aa_create_log("zeta companion", z->location, z->offset, l.ms.w, l.ms.h, hr);
++    if (FAILED(hr) || !ms) return 0;
++    D3D12_DEPTH_STENCIL_VIEW_DESC dd = {0};
++    dd.Format = DXGI_FORMAT_D32_FLOAT_S8X24_UINT; dd.ViewDimension = D3D12_DSV_DIMENSION_TEXTURE2DMS;
++    LD_SM_INVALIDATE(), g.dev->lpVtbl->CreateDepthStencilView(g.dev, ms, &dd, dsv_handle(LD_DSV_AAMS_BASE + zi));
++    ld_aa_zsrv(SRV_AAZ_BASE + zi, ms, DXGI_FORMAT_R32_FLOAT_X8X24_TYPELESS, 1, 0);
++    ld_aa_zsrv(SRV_AAZS_BASE + zi, ms, DXGI_FORMAT_X32_TYPELESS_G8X24_UINT, 1, 1);
++    ld_aa_zsrv(SRV_DEPTH_SOURCE_BASE + zi, z->tex, DXGI_FORMAT_R32_FLOAT_X8X24_TYPELESS, 0, 0);
++    ld_aa_zsrv(SRV_AAZLS_BASE + zi, z->tex, DXGI_FORMAT_X32_TYPELESS_G8X24_UINT, 0, 1);
++    z->ms = ms; z->ms_src = z->tex; z->ms_w = l.ms.w; z->ms_h = l.ms.h;
++    z->aa_state = RSX_AA_LAYOUT_NEWER;
++    return 1;
++}
++
++/* ---- LD_MSAA_CHECK=1: a layout form the state machine calls current, against a fresh unresolve ---- */
++static int ld_aa_readback(ID3D12Resource* r, u32 sub, D3D12_RESOURCE_STATES state, u8* out, u32 row_bytes, u32 rows);
++static ID3D12Resource* g_aa_check_tex;
++static void ld_aa_check(u32 i, rsx_aa_event ev)
++{
++    surface_t* s = &g.surfaces[i];
++    if (g_aa_check_tex) { retire_texture(g_aa_check_tex); g_aa_check_tex = NULL; }
++    D3D12_RESOURCE_DESC rd;
++    s->tex->lpVtbl->GetDesc(s->tex, &rd);
++    D3D12_HEAP_PROPERTIES hp = {0}; hp.Type = D3D12_HEAP_TYPE_DEFAULT;
++    D3D12_CLEAR_VALUE cv = {0}; cv.Format = rd.Format;
++    if (FAILED(g.dev->lpVtbl->CreateCommittedResource(g.dev, &hp, D3D12_HEAP_FLAG_NONE, &rd,
++            D3D12_RESOURCE_STATE_RENDER_TARGET, &cv, &IID_ID3D12Resource, (void**)&g_aa_check_tex))) {
++        g_aa_check_tex = NULL; return;
++    }
++    LD_SM_INVALIDATE(), g.dev->lpVtbl->CreateRenderTargetView(g.dev, g_aa_check_tex, NULL, rtv_handle(LD_RTV_AATEST + 1));
++    if (!ld_aa_unresolve_res(s->ms, SRV_AAMS_BASE + i, rtv_handle(LD_RTV_AATEST + 1), s->fmt, s->phys_w, s->phys_h))
++        return;
++    const u32 texel = s->fmt == DXGI_FORMAT_R16G16B16A16_FLOAT ? 8u : 4u, row = s->phys_w * texel;
++    u8* a = (u8*)malloc((size_t)row * s->phys_h);
++    u8* b = (u8*)malloc((size_t)row * s->phys_h);
++    if (a && b && ld_aa_readback(s->tex, 0, D3D12_RESOURCE_STATE_RENDER_TARGET, a, row, s->phys_h) &&
++        ld_aa_readback(g_aa_check_tex, 0, D3D12_RESOURCE_STATE_RENDER_TARGET, b, row, s->phys_h)) {
++        g_ld_aa.check_reads++;
++        if (memcmp(a, b, (size_t)row * s->phys_h)) {
++            g_ld_aa.check_bad++;
++            if (g_ld_aa.check_bad <= 16)
++                fprintf(stderr, "[aa-check] MISMATCH surface %u:0x%X %ux%u at %s: the layout form is stale, frame %u\n",
++                        s->location, s->offset, s->w, s->h, rsx_aa_event_name(ev), g_ld_frames);
++        }
++    }
++    free(a); free(b);
++}
++
++/* ---- the sync ---- */
++static void ld_aa_conv_log(const char* what, u32 location, u32 offset, rsx_aa_event ev)
++{
++    if (!g_ld_aa.log) return;
++    static u32 n;
++    if (n++ < 32)
++        fprintf(stderr, "[aa] %s %u:0x%X before %s, frame %u\n", what, location, offset, rsx_aa_event_name(ev),
++                g_ld_frames);
++}
++static void ld_aa_refuse(const char* why);
++/* Before operation ev on colour surface i: convert the stale form if the operation needs it (rsx_aa_sync_step). */
++static void ld_aa_sync(u32 i, rsx_aa_event ev)
++{
++    if (!g_ld_aa.on || i >= g.n_surfaces) return;
++    surface_t* s = &g.surfaces[i];
++    if (!s->ms || s->ms_src != s->tex) return;   /* no companion for this resource: tex is the only form */
++    const rsx_aa_state was = (rsx_aa_state)s->aa_state;
++    const rsx_aa_step st = rsx_aa_sync_step(was, ev);
++    if (st.before == RSX_AA_ACT_UNRESOLVE) {
++        if (!ld_aa_unresolve_res(s->ms, SRV_AAMS_BASE + i, rtv_handle(LD_SWAP_BUFFERS + i), s->fmt, s->phys_w,
++                                 s->phys_h)) { ld_aa_refuse("colour unresolve failed"); return; }
++        g_ld_aa.unresolves++;
++        ld_aa_conv_log("unresolve", s->location, s->offset, ev);
++    } else if (st.before == RSX_AA_ACT_RESOLVE_IN) {
++        if (!ld_aa_resolve_in_res(s->tex, SRV_SURFACE_BASE + i, rtv_handle(LD_RTV_AAMS_BASE + i), s->fmt, s->ms_w,
++                                  s->ms_h)) { ld_aa_refuse("colour resolve-in failed"); return; }
++        g_ld_aa.resolve_ins++;
++        ld_aa_conv_log("resolve-in", s->location, s->offset, ev);
++    } else if (g_ld_aa.check && was == RSX_AA_SAME && rsx_aa_event_class(ev) == RSX_AA_CLASS_LAYOUT_READ)
++        ld_aa_check(i, ev);
++    s->aa_state = (u8)st.after;
++}
++/* The same for zeta zi; returns the form the operation then reads (ZETA_SNAPSHOT: ms when ms is newer). */
++static rsx_aa_form ld_aa_zsync(u32 zi, rsx_aa_event ev)
++{
++    if (!g_ld_aa.on || zi >= g.n_zdepths) return RSX_AA_FORM_LAYOUT;
++    zdepth_t* z = &g.zdepths[zi];
++    if (!z->ms || z->ms_src != z->tex) return RSX_AA_FORM_LAYOUT;
++    const rsx_aa_step st = rsx_aa_sync_step((rsx_aa_state)z->aa_state, ev);
++    if (st.before == RSX_AA_ACT_UNRESOLVE) {
++        if (!ld_aa_zconvert(z->ms, D3D12_RESOURCE_STATE_DEPTH_WRITE, SRV_AAZ_BASE + zi, SRV_AAZS_BASE + zi, dsv_handle(1 + zi), z->phys_w, z->phys_h, 0)) {
++            ld_aa_refuse("zeta unresolve failed"); return RSX_AA_FORM_LAYOUT;
++        }
++        g_ld_aa.zunresolves++;
++        ld_aa_conv_log("zeta unresolve", z->location, z->offset, ev);
++    } else if (st.before == RSX_AA_ACT_RESOLVE_IN) {
++        if (!ld_aa_zconvert(z->tex, D3D12_RESOURCE_STATE_DEPTH_WRITE, SRV_DEPTH_SOURCE_BASE + zi, SRV_AAZLS_BASE + zi, dsv_handle(LD_DSV_AAMS_BASE + zi),
++                            z->ms_w, z->ms_h, 1)) {
++            ld_aa_refuse("zeta resolve-in failed"); return RSX_AA_FORM_LAYOUT;
++        }
++        g_ld_aa.zresolve_ins++;
++        ld_aa_conv_log("zeta resolve-in", z->location, z->offset, ev);
++    }
++    z->aa_state = (u8)st.after;
++    return st.form;
++}
++/* Turn the path off for the session: everything drawn so far is unresolved first, so no contents are lost. */
++static void ld_aa_refuse(const char* why)
++{
++    if (!g_ld_aa.on) return;
++    fprintf(stderr, "[aa] LD_AA_DIAG2 off from frame %u: %s; antialiased surfaces go back to the 2x1 grid\n",
++            g_ld_frames, why);
++    static int busy;
++    if (busy) { g_ld_aa.on = 0; return; }   /* a conversion failed while refusing: stop at once */
++    busy = 1;
++    for (u32 i = 0; i < g.n_surfaces; i++)
++        if (g.surfaces[i].ms && g.surfaces[i].ms_src == g.surfaces[i].tex && g.surfaces[i].aa_state == RSX_AA_MS_NEWER)
++            ld_aa_sync(i, RSX_AA_EV_WRITEBACK);
++    for (u32 i = 0; i < g.n_zdepths; i++)
++        if (g.zdepths[i].ms && g.zdepths[i].ms_src == g.zdepths[i].tex && g.zdepths[i].aa_state == RSX_AA_MS_NEWER)
++            ld_aa_zsync(i, RSX_AA_EV_REINTERPRET);
++    g_ld_aa.on = 0;
++    busy = 0;
++}
++
++/* NV4097 0x1D7C ANTI_ALIASING_CONTROL. Decoding (ASSUMPTION, RPCS3's rsx decode, read, not copied): bit 0 enable,
++ * bit 4 alpha-to-coverage, bit 8 alpha-to-one, bits 16-31 sample mask (bit k = sample k, ASSUMPTION). */
++#define LD_AA_CTL 0x1D7Cu
++static void ld_aa_ctl_note(int aa_draw)
++{
++    const u32 ctl = rsx_dsp_reg(&g.rsx, LD_AA_CTL);
++    if (aa_draw && (ctl & 1u)) { if (ctl & 0x10u) g_ld_aa.ctl_a2c++; if (ctl & 0x100u) g_ld_aa.ctl_a2o++; }
++    if (!g_ld_aa.log || !g.rsx.seen[LD_AA_CTL >> 2]) return;
++    static u32 n;
++    if ((n && ctl == g_ld_aa.ctl_last) || n >= 16u) return;
++    n++; g_ld_aa.ctl_last = ctl;
++    fprintf(stderr, "[aa] 0x1D7C ANTI_ALIASING_CONTROL=0x%08X enable=%u alpha-to-coverage=%u alpha-to-one=%u "
++                    "sample-mask=0x%04X frame %u\n", ctl, ctl & 1u, (ctl >> 4) & 1u, (ctl >> 8) & 1u, ctl >> 16,
++            g_ld_frames);
++}
++
++/* What get_pso keys and the draw binds: 0 = the 1-sample path; else 2 | (mask << 8), mask = 4 | the guest's sample
++ * mask when 0x1D7C enables it (0 = all samples). Pure: registers and caps only, so get_pso and the draw agree. */
++static u32 ld_aa_draw_ms(void)
++{
++    if (!g_ld_aa.on) return 0;
++    rsx_dsp_surface sf;
++    rsx_dsp_get_surface(&g.rsx, &sf);
++    if (sf.antialias != RSX_AA_DIAGONAL_CENTERED_2) return 0;
++    const int fi = ld_aa_fmt_index(ld_color_dxgi(sf.color_format));
++    if (fi < 0 || !g_ld_aa.fmt_ok[fi] || !g_aa_pso_unres[fi]) return 0;
++    if (g.depth && !honor_zeta_track()) return 0;   /* the shared depth is 1-sample */
++    const u32 ctl = rsx_dsp_reg(&g.rsx, LD_AA_CTL);
++    const u32 mask = (ctl & 1u) ? (4u | ((ctl >> 16) & 3u)) : 0u;
++    return 2u | (mask << 8);
++}
++
++/* Before a draw's state is recorded (after the texture loop, before its descriptor tables): a 2-sample draw gets
++ * its companions and makes them current (DRAW); a 1-sample draw into memory that has companions writes the layout
++ * form (REINTERPRET). 0 = drop the draw (its pipeline is 2-sample but it cannot be bound so). */
++static int ld_aa_draw_prepare(u32 aa_ms, const u32* rt, u32 n_rt, u32 zslot)
++{
++    if (!g_ld_aa.on) return aa_ms == 0;
++    if (!aa_ms) {
++        for (u32 r = 0; r < n_rt; r++) ld_aa_sync(rt[r], RSX_AA_EV_REINTERPRET);
++        if (zslot) ld_aa_zsync(zslot - 1u, RSX_AA_EV_REINTERPRET);   /* conservative: as a depth write */
++        return 1;
++    }
++    /* Every bound target must have the same sample count: the pre-HUD target and the shared depth are 1-sample. */
++    if (g_ph_cur || (g.depth && !zslot)) { g_ld_aa.dropped++; return 0; }
++    for (u32 r = 0; r < n_rt; r++)
++        if (!ld_aa_surface_ms(rt[r])) { ld_aa_refuse("a colour companion could not be made"); g_ld_aa.dropped++; return 0; }
++    if (zslot && !ld_aa_zeta_ms(zslot - 1u)) { ld_aa_refuse("a zeta companion could not be made"); g_ld_aa.dropped++; return 0; }
++    for (u32 r = 0; r < n_rt; r++) ld_aa_sync(rt[r], RSX_AA_EV_DRAW);
++    if (zslot) ld_aa_zsync(zslot - 1u, RSX_AA_EV_DRAW);
++    if (!g_ld_aa.on) { g_ld_aa.dropped++; return 0; }   /* a conversion failed */
++    g_ld_aa.draws++;
++    return 1;
++}
++
++/* The zeta snapshot of zi from its 2-sample companion (ZETA_SNAPSHOT found ms newer): the depth plane, sample k of
++ * pixel x to column 2x + k, straight into the R32F snapshot. Bookkeeping as zdepth_snapshot. */
++static int ld_aa_zsnap_res(ID3D12Resource* ms, u32 ms_srv, ID3D12Resource* snap, D3D12_RESOURCE_STATES snap_state,
++                           u32 uav, u32 w, u32 h)
++{
++    if (!g_aa_pso_zsnap || g.srv_ring_used >= SRV_RING_TABLES) return 0;
++    const u32 base = g.srv_ring_used++ * SRV_TABLE_SIZE;
++    D3D12_CPU_DESCRIPTOR_HANDLE cpu;
++    g.srv_heap->lpVtbl->GetCPUDescriptorHandleForHeapStart(g.srv_heap, &cpu);
++    cpu.ptr += (size_t)base * g.srv_step;
++    g.dev->lpVtbl->CopyDescriptorsSimple(g.dev, 1, cpu, srv_cpu(ms_srv), D3D12_DESCRIPTOR_HEAP_TYPE_CBV_SRV_UAV);
++    cpu.ptr += g.srv_step;
++    g.dev->lpVtbl->CopyDescriptorsSimple(g.dev, 1, cpu, srv_cpu(uav), D3D12_DESCRIPTOR_HEAP_TYPE_CBV_SRV_UAV);
++    D3D12_GPU_DESCRIPTOR_HANDLE src, dst;
++    g.srv_heap->lpVtbl->GetGPUDescriptorHandleForHeapStart(g.srv_heap, &src);
++    src.ptr += (u64)base * g.srv_step;
++    dst = src; dst.ptr += g.srv_step;
++    ld_aa_barrier(ms, D3D12_RESOURCE_STATE_DEPTH_WRITE, D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE);
++    if (snap_state != D3D12_RESOURCE_STATE_UNORDERED_ACCESS)
++        ld_aa_barrier(snap, snap_state, D3D12_RESOURCE_STATE_UNORDERED_ACCESS);
++    ID3D12DescriptorHeap* heaps[] = {g.srv_heap, g.smp_heap};
++    g.list->lpVtbl->SetDescriptorHeaps(g.list, 2, heaps);
++    g.list->lpVtbl->SetPipelineState(g.list, g_aa_pso_zsnap); LD_SM_INVALIDATE();
++    g.list->lpVtbl->SetComputeRootSignature(g.list, g.depth_snapshot_rootsig);
++    g.list->lpVtbl->SetComputeRootDescriptorTable(g.list, 0, src);
++    g.list->lpVtbl->SetComputeRootDescriptorTable(g.list, 1, dst);
++    { const UINT size[2] = { w, h };
++      g.list->lpVtbl->SetComputeRoot32BitConstants(g.list, 2, 2, size, 0); }
++    g.list->lpVtbl->Dispatch(g.list, (w + 7u) / 8u, (h + 7u) / 8u, 1);
++    D3D12_RESOURCE_BARRIER ub = {0};
++    ub.Type = D3D12_RESOURCE_BARRIER_TYPE_UAV; ub.UAV.pResource = snap;
++    g.list->lpVtbl->ResourceBarrier(g.list, 1, &ub);
++    ld_aa_barrier(ms, D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE, D3D12_RESOURCE_STATE_DEPTH_WRITE);
++    ld_aa_barrier(snap, D3D12_RESOURCE_STATE_UNORDERED_ACCESS, D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE);
++    return 1;
++}
++static int ld_aa_zsnap_ms(u32 zi)
++{
++    zdepth_t* z = &g.zdepths[zi];
++    if (!ld_aa_zsnap_res(z->ms, SRV_AAZ_BASE + zi, z->snapshot, z->snapshot_state, UAV_ZDEPTH_BASE + zi, z->snap_pw,
++                         z->snap_ph))
++        return z->snapshot_valid;
++    z->snapshot_state = D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE;
++    z->snapshot_valid = 1;
++    z->had_write = 0;
++    z->snap_gen++;   /* patch 2063 */
++    g_ld_aa.zsnaps++;
++    return 1;
++}
++
++/* The [aa] counters, every 600 frames while the path is on (and at the first frame). */
++static void ld_aa_frame(void)
++{
++    if (!g_ld_aa.on || (g_ld_frames % 600u) != 1u) return;
++    fprintf(stderr, "[aa] frame %u: 2-sample draws %llu clears %llu dropped %llu; unresolves %llu resolve-ins %llu; "
++                    "zeta unresolves %llu resolve-ins %llu snapshots %llu; a2c %llu a2o %llu; check %llu/%llu bad\n",
++            g_ld_frames, (unsigned long long)g_ld_aa.draws, (unsigned long long)g_ld_aa.clears,
++            (unsigned long long)g_ld_aa.dropped, (unsigned long long)g_ld_aa.unresolves,
++            (unsigned long long)g_ld_aa.resolve_ins, (unsigned long long)g_ld_aa.zunresolves,
++            (unsigned long long)g_ld_aa.zresolve_ins, (unsigned long long)g_ld_aa.zsnaps,
++            (unsigned long long)g_ld_aa.ctl_a2c, (unsigned long long)g_ld_aa.ctl_a2o,
++            (unsigned long long)g_ld_aa.check_bad, (unsigned long long)g_ld_aa.check_reads);
++}
++
++/* Subresource sub of r (in state, restored) -> out, rows x row_bytes, through the device's copyable footprint (so a
++ * depth or stencil plane comes back in its own format). Blocking (ld_flush(LD_FLUSH_READBACK)). */
++static int ld_aa_readback(ID3D12Resource* r, u32 sub, D3D12_RESOURCE_STATES state, u8* out, u32 row_bytes, u32 rows)
++{
++    D3D12_RESOURCE_DESC rd;
++    r->lpVtbl->GetDesc(r, &rd);
++    D3D12_PLACED_SUBRESOURCE_FOOTPRINT fp; UINT nrows = 0; UINT64 rowsz = 0, total = 0;
++    g.dev->lpVtbl->GetCopyableFootprints(g.dev, &rd, sub, 1, 0, &fp, &nrows, &rowsz, &total);
++    if (!total || nrows < rows) return 0;
++    D3D12_HEAP_PROPERTIES hp = {0}; hp.Type = D3D12_HEAP_TYPE_READBACK;
++    D3D12_RESOURCE_DESC bd = {0};
++    bd.Dimension = D3D12_RESOURCE_DIMENSION_BUFFER; bd.Width = total; bd.Height = 1; bd.DepthOrArraySize = 1;
++    bd.MipLevels = 1; bd.Format = DXGI_FORMAT_UNKNOWN; bd.SampleDesc.Count = 1; bd.Layout = D3D12_TEXTURE_LAYOUT_ROW_MAJOR;
++    ID3D12Resource* rb = NULL;
++    if (FAILED(g.dev->lpVtbl->CreateCommittedResource(g.dev, &hp, D3D12_HEAP_FLAG_NONE, &bd,
++            D3D12_RESOURCE_STATE_COPY_DEST, NULL, &IID_ID3D12Resource, (void**)&rb))) return 0;
++    ld_aa_barrier(r, state, D3D12_RESOURCE_STATE_COPY_SOURCE);
++    D3D12_TEXTURE_COPY_LOCATION src = {0}, dst = {0};
++    src.pResource = r; src.Type = D3D12_TEXTURE_COPY_TYPE_SUBRESOURCE_INDEX; src.SubresourceIndex = sub;
++    dst.pResource = rb; dst.Type = D3D12_TEXTURE_COPY_TYPE_PLACED_FOOTPRINT; dst.PlacedFootprint = fp;
++    g.list->lpVtbl->CopyTextureRegion(g.list, &dst, 0, 0, 0, &src, NULL);
++    ld_aa_barrier(r, D3D12_RESOURCE_STATE_COPY_SOURCE, state);
++    ld_flush(LD_FLUSH_READBACK);
++    int ok = 0;
++    u8* p = NULL; D3D12_RANGE rr = {0, (SIZE_T)total};
++    if (SUCCEEDED(rb->lpVtbl->Map(rb, 0, &rr, (void**)&p))) {
++        const u32 n = (u64)row_bytes < rowsz ? row_bytes : (u32)rowsz;
++        for (u32 y = 0; y < rows; y++) memcpy(out + (size_t)y * row_bytes, p + fp.Offset + (size_t)y * fp.Footprint.RowPitch, n);
++        D3D12_RANGE wr = {0, 0};
++        rb->lpVtbl->Unmap(rb, 0, &wr);
++        ok = 1;
++    }
++    rb->lpVtbl->Release(rb);
++    return ok;
++}
++
++/* ===== KZ2 patch 6113, step 4 of the design: LD_AA_SELFTEST=1 checks the conversion chain once at start, before any
++ * game frame uses it, and prints one [aa-selftest] PASS/FAIL line:
++ *  1. the reference slanted triangle drawn into an 8x4 2-sample RGBA8 target (times the internal scale), unresolved
++ *     and read back, bit for bit against rsx_aa_samples.h's CPU rasteriser at the same sample positions;
++ *  2. a random layout image through resolve-in then unresolve, bit for bit, for each enabled colour format (R32F and
++ *     FP16 values finite and normal: denormal flushing is not what is tested);
++ *  3. random depth in [0, 1) and stencil through the depth resolve-in, then both the snapshot path and the depth
++ *     unresolve (depth and stencil planes read back).
++ * A failure turns the path off (ld_aa_refuse). The test's resources are released after its last readback. */
++typedef struct { ID3D12Resource* r[32]; u32 n; } ld_aa_keep;
++static ID3D12Resource* ld_aa_t_tex(ld_aa_keep* k, DXGI_FORMAT f, u32 w, u32 h, u32 samples, D3D12_RESOURCE_FLAGS fl,
++                                   D3D12_RESOURCE_STATES st, const D3D12_CLEAR_VALUE* cv)
++{
++    D3D12_HEAP_PROPERTIES hp = {0}; hp.Type = D3D12_HEAP_TYPE_DEFAULT;
++    D3D12_RESOURCE_DESC rd = {0};
++    rd.Dimension = D3D12_RESOURCE_DIMENSION_TEXTURE2D; rd.Width = w; rd.Height = h; rd.DepthOrArraySize = 1;
++    rd.MipLevels = 1; rd.Format = f; rd.SampleDesc.Count = samples;
++    rd.SampleDesc.Quality = samples > 1u ? LD_AA_STD_PATTERN : 0u; rd.Flags = fl;
++    ID3D12Resource* r = NULL;
++    if (k->n >= 32u || FAILED(g.dev->lpVtbl->CreateCommittedResource(g.dev, &hp, D3D12_HEAP_FLAG_NONE, &rd, st, cv,
++            &IID_ID3D12Resource, (void**)&r))) return NULL;
++    k->r[k->n++] = r;
++    return r;
++}
++/* A 1-sample texture of f filled from data (rows of row_bytes), left in PIXEL_SHADER_RESOURCE (or RENDER_TARGET). */
++static ID3D12Resource* ld_aa_t_upload(ld_aa_keep* k, DXGI_FORMAT f, u32 w, u32 h, const u8* data, u32 row_bytes, int rt)
++{
++    D3D12_CLEAR_VALUE cv = {0}; cv.Format = f;
++    ID3D12Resource* t = ld_aa_t_tex(k, f, w, h, 1u, rt ? D3D12_RESOURCE_FLAG_ALLOW_RENDER_TARGET : D3D12_RESOURCE_FLAG_NONE,
++                                    D3D12_RESOURCE_STATE_COPY_DEST, rt ? &cv : NULL);
++    if (!t) return NULL;
++    D3D12_RESOURCE_DESC rd;
++    t->lpVtbl->GetDesc(t, &rd);
++    D3D12_PLACED_SUBRESOURCE_FOOTPRINT fp; UINT nrows = 0; UINT64 rowsz = 0, total = 0;
++    g.dev->lpVtbl->GetCopyableFootprints(g.dev, &rd, 0, 1, 0, &fp, &nrows, &rowsz, &total);
++    D3D12_HEAP_PROPERTIES hp = {0}; hp.Type = D3D12_HEAP_TYPE_UPLOAD;
++    D3D12_RESOURCE_DESC bd = {0};
++    bd.Dimension = D3D12_RESOURCE_DIMENSION_BUFFER; bd.Width = total; bd.Height = 1; bd.DepthOrArraySize = 1;
++    bd.MipLevels = 1; bd.Format = DXGI_FORMAT_UNKNOWN; bd.SampleDesc.Count = 1; bd.Layout = D3D12_TEXTURE_LAYOUT_ROW_MAJOR;
++    ID3D12Resource* up = NULL;
++    if (k->n >= 32u || FAILED(g.dev->lpVtbl->CreateCommittedResource(g.dev, &hp, D3D12_HEAP_FLAG_NONE, &bd,
++            D3D12_RESOURCE_STATE_GENERIC_READ, NULL, &IID_ID3D12Resource, (void**)&up))) return NULL;
++    k->r[k->n++] = up;
++    u8* p = NULL; D3D12_RANGE rr = {0, 0};
++    if (FAILED(up->lpVtbl->Map(up, 0, &rr, (void**)&p))) return NULL;
++    for (u32 y = 0; y < h; y++) memcpy(p + fp.Offset + (size_t)y * fp.Footprint.RowPitch, data + (size_t)y * row_bytes, row_bytes);
++    up->lpVtbl->Unmap(up, 0, NULL);
++    D3D12_TEXTURE_COPY_LOCATION src = {0}, dst = {0};
++    src.pResource = up; src.Type = D3D12_TEXTURE_COPY_TYPE_PLACED_FOOTPRINT; src.PlacedFootprint = fp;
++    dst.pResource = t; dst.Type = D3D12_TEXTURE_COPY_TYPE_SUBRESOURCE_INDEX;
++    g.list->lpVtbl->CopyTextureRegion(g.list, &dst, 0, 0, 0, &src, NULL);
++    ld_aa_barrier(t, D3D12_RESOURCE_STATE_COPY_DEST,
++                  rt ? D3D12_RESOURCE_STATE_RENDER_TARGET : D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE);
++    return t;
++}
++static u32 ld_aa_t_rand(u32* s) { *s = *s * 1664525u + 1013904223u; return *s >> 8; }
++
++static int ld_aa_selftest(void)
++{
++    ld_aa_keep k; memset(&k, 0, sizeof k);
++    const u32 PW = 8u * g_ld_iscale.x, PH = 4u * g_ld_iscale.y;   /* ms pixels */
++    rsx_aa_layout l;
++    const rsx_iscale_extent se = { 16u, 4u };
++    if (rsx_aa_layout_make(se, RSX_AA_DIAGONAL_CENTERED_2, ld_iscale(), &l) != RSX_ISCALE_OK || l.ms.w != PW) return 0;
++    const u32 LW = l.layout.w, LH = l.layout.h;
++    rsx_aa_mode_info m;
++    rsx_aa_mode_get(RSX_AA_DIAGONAL_CENTERED_2, &m);
++    const char* fail = NULL;
++    u8* a = (u8*)calloc((size_t)LW * LH, 16); u8* b = (u8*)calloc((size_t)LW * LH, 16);
++    if (!a || !b) { free(a); free(b); return 0; }
++
++    /* 1. the reference triangle (vertices on the 1/256 grid, times the scale) */
++    const rsx_aa_fx tri[3] = { { (int32_t)(77u * g_ld_iscale.x), (int32_t)(51u * g_ld_iscale.y) },
++                               { (int32_t)(1971u * g_ld_iscale.x), (int32_t)(486u * g_ld_iscale.y) },
++                               { (int32_t)(282u * g_ld_iscale.x), (int32_t)(973u * g_ld_iscale.y) } };
++    if (g_aa_pso_unres[0]) {
++        char src[1024];
++        float nx[3], ny[3];
++        for (int v = 0; v < 3; v++) {
++            nx[v] = (float)tri[v].x / (float)RSX_AA_SUBPIX / (float)PW * 2.0f - 1.0f;
++            ny[v] = 1.0f - (float)tri[v].y / (float)RSX_AA_SUBPIX / (float)PH * 2.0f;
++        }
++        snprintf(src, sizeof src,
++                 "float4 vs(uint id : SV_VertexID) : SV_Position {\n"
++                 "    float2 v[3] = { float2(%.9g, %.9g), float2(%.9g, %.9g), float2(%.9g, %.9g) };\n"
++                 "    return float4(v[id], 0, 1);\n}\n"
++                 "float4 ps(float4 p : SV_Position) : SV_Target { return float4(1, 1, 1, 1); }\n",
++                 nx[0], ny[0], nx[1], ny[1], nx[2], ny[2]);
++        if (!g_aa_pso_tri) {
++            ID3DBlob* tv = ld_aa_compile(src, "vs", "vs_5_0");
++            ID3DBlob* tp = tv ? ld_aa_compile(src, "ps", "ps_5_0") : NULL;
++            g_aa_pso_tri = ld_aa_gpso(tv, tp, DXGI_FORMAT_R8G8B8A8_UNORM, 2u, 0, 0);
++            if (tv) tv->lpVtbl->Release(tv);
++            if (tp) tp->lpVtbl->Release(tp);
++        }
++        D3D12_CLEAR_VALUE cv = {0}; cv.Format = DXGI_FORMAT_R8G8B8A8_UNORM;
++        ID3D12Resource* ms = ld_aa_t_tex(&k, DXGI_FORMAT_R8G8B8A8_UNORM, PW, PH, 2u, D3D12_RESOURCE_FLAG_ALLOW_RENDER_TARGET,
++                                         D3D12_RESOURCE_STATE_RENDER_TARGET, &cv);
++        ID3D12Resource* lay = ld_aa_t_tex(&k, DXGI_FORMAT_R8G8B8A8_UNORM, LW, LH, 1u, D3D12_RESOURCE_FLAG_ALLOW_RENDER_TARGET,
++                                          D3D12_RESOURCE_STATE_RENDER_TARGET, &cv);
++        if (!g_aa_pso_tri || !ms || !lay) fail = "triangle setup";
++        else {
++            const D3D12_CPU_DESCRIPTOR_HANDLE mrtv = rtv_handle(LD_RTV_AATEST), lrtv = rtv_handle(LD_RTV_AATEST + 1);
++            g.dev->lpVtbl->CreateRenderTargetView(g.dev, ms, NULL, mrtv);
++            g.dev->lpVtbl->CreateRenderTargetView(g.dev, lay, NULL, lrtv);
++            srv_write(SRV_AATEST_BASE + 0, ms);
++            const float zero[4] = { 0, 0, 0, 0 };
++            g.list->lpVtbl->ClearRenderTargetView(g.list, mrtv, zero, 0, NULL);
++            if (!ld_aa_pass_begin(ms, D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE, SRV_WHITE, SRV_WHITE, &mrtv, NULL, PW, PH))
++                fail = "triangle pass";
++            else {
++                ld_aa_pass_draw(g_aa_pso_tri, 0, 0);   /* (the source is unused: no barrier for PIXEL_SHADER_RESOURCE) */
++                if (!ld_aa_unresolve_res(ms, SRV_AATEST_BASE + 0, lrtv, DXGI_FORMAT_R8G8B8A8_UNORM, LW, LH) ||
++                    !ld_aa_readback(lay, 0, D3D12_RESOURCE_STATE_RENDER_TARGET, a, LW * 4u, LH)) fail = "triangle readback";
++                else {
++                    u32 bad = 0;
++                    for (u32 v = 0; v < LH; v++)
++                        for (u32 u = 0; u < LW; u++) {
++                            u32 px, py, kk; int64_t sx, sy;
++                            rsx_aa_from_layout(&l, u, v, &px, &py, &kk);
++                            rsx_aa_sample_point(px, py, m.pos[kk], &sx, &sy);
++                            const u32 want = rsx_aa_ref_covers(tri, sx, sy) ? 0xFFFFFFFFu : 0u;
++                            u32 got; memcpy(&got, a + ((size_t)v * LW + u) * 4u, 4);
++                            if (got != want) bad++;
++                        }
++                    if (bad) { fail = "triangle coverage differs from the CPU reference";
++                               fprintf(stderr, "[aa-selftest] triangle: %u of %u layout texels differ\n", bad, LW * LH); }
++                }
++            }
++        }
++    }
++
++    /* 2. colour round trips */
++    static const DXGI_FORMAT cf[3] = { DXGI_FORMAT_R8G8B8A8_UNORM, DXGI_FORMAT_R16G16B16A16_FLOAT, DXGI_FORMAT_R32_FLOAT };
++    static const u32 cb[3] = { 4u, 8u, 4u };
++    u32 seed = 0x2120u;
++    for (int f = 0; f < 3 && !fail; f++) {
++        if (!g_aa_pso_unres[f]) continue;
++        const u32 row = LW * cb[f];
++        for (u32 i = 0; i < LW * LH * cb[f] / 2u; i++) {
++            u16 h = (u16)ld_aa_t_rand(&seed);
++            if (f == 1 && ((h >> 10) & 0x1Fu) == 0x1Fu) h ^= 0x4000u;   /* no Inf/NaN halves */
++            memcpy(a + i * 2u, &h, 2);
++        }
++        if (f == 2)
++            for (u32 i = 0; i < LW * LH; i++) {   /* finite, normal floats */
++                u32 x = ld_aa_t_rand(&seed) | (ld_aa_t_rand(&seed) << 24);
++                x = (x & 0x807FFFFFu) | ((1u + (x >> 23) % 254u) << 23);
++                memcpy(a + i * 4u, &x, 4);
++            }
++        D3D12_CLEAR_VALUE cv = {0}; cv.Format = cf[f];
++        ID3D12Resource* src = ld_aa_t_upload(&k, cf[f], LW, LH, a, row, 1);
++        ID3D12Resource* ms = ld_aa_t_tex(&k, cf[f], PW, PH, 2u, D3D12_RESOURCE_FLAG_ALLOW_RENDER_TARGET,
++                                         D3D12_RESOURCE_STATE_RENDER_TARGET, &cv);
++        ID3D12Resource* out = ld_aa_t_tex(&k, cf[f], LW, LH, 1u, D3D12_RESOURCE_FLAG_ALLOW_RENDER_TARGET,
++                                          D3D12_RESOURCE_STATE_RENDER_TARGET, &cv);
++        if (!src || !ms || !out) { fail = "round-trip setup"; break; }
++        g.dev->lpVtbl->CreateRenderTargetView(g.dev, ms, NULL, rtv_handle(LD_RTV_AATEST));
++        g.dev->lpVtbl->CreateRenderTargetView(g.dev, out, NULL, rtv_handle(LD_RTV_AATEST + 1));
++        srv_write(SRV_AATEST_BASE + 0, ms);
++        srv_write(SRV_AATEST_BASE + 1, src);
++        if (!ld_aa_resolve_in_res(src, SRV_AATEST_BASE + 1, rtv_handle(LD_RTV_AATEST), cf[f], PW, PH) ||
++            !ld_aa_unresolve_res(ms, SRV_AATEST_BASE + 0, rtv_handle(LD_RTV_AATEST + 1), cf[f], LW, LH) ||
++            !ld_aa_readback(out, 0, D3D12_RESOURCE_STATE_RENDER_TARGET, b, row, LH)) { fail = "round-trip pass"; break; }
++        if (memcmp(a, b, (size_t)row * LH)) {
++            fail = "colour round trip is not bit-exact";
++            fprintf(stderr, "[aa-selftest] round trip format %u differs\n", (unsigned)cf[f]);
++        }
++    }
++
++    /* 3. depth and stencil: resolve-in, then the snapshot and the unresolve */
++    if (!fail) {
++        float* dv = (float*)a; u32* sv = (u32*)b;
++        for (u32 i = 0; i < LW * LH; i++) {
++            dv[i] = (float)(ld_aa_t_rand(&seed) & 0xFFFFFu) / 1048576.0f;
++            sv[2u * i] = 0; sv[2u * i + 1u] = ld_aa_t_rand(&seed) & 0xFFu;
++        }
++        D3D12_CLEAR_VALUE dc = {0}; dc.Format = DXGI_FORMAT_D32_FLOAT_S8X24_UINT; dc.DepthStencil.Depth = 1.0f;
++        ID3D12Resource* d = ld_aa_t_upload(&k, DXGI_FORMAT_R32_FLOAT, LW, LH, a, LW * 4u, 0);
++        ID3D12Resource* s = ld_aa_t_upload(&k, DXGI_FORMAT_R32G32_UINT, LW, LH, b, LW * 8u, 0);
++        ID3D12Resource* zms = ld_aa_t_tex(&k, DXGI_FORMAT_R32G8X24_TYPELESS, PW, PH, 2u, D3D12_RESOURCE_FLAG_ALLOW_DEPTH_STENCIL,
++                                          D3D12_RESOURCE_STATE_DEPTH_WRITE, &dc);
++        ID3D12Resource* zl = ld_aa_t_tex(&k, DXGI_FORMAT_R32G8X24_TYPELESS, LW, LH, 1u, D3D12_RESOURCE_FLAG_ALLOW_DEPTH_STENCIL,
++                                         D3D12_RESOURCE_STATE_DEPTH_WRITE, &dc);
++        ID3D12Resource* snap = ld_aa_t_tex(&k, DXGI_FORMAT_R32_FLOAT, LW, LH, 1u, D3D12_RESOURCE_FLAG_ALLOW_UNORDERED_ACCESS,
++                                           D3D12_RESOURCE_STATE_UNORDERED_ACCESS, NULL);
++        if (!d || !s || !zms || !zl || !snap) fail = "depth setup";
++        else {
++            D3D12_DEPTH_STENCIL_VIEW_DESC dd = {0};
++            dd.Format = DXGI_FORMAT_D32_FLOAT_S8X24_UINT; dd.ViewDimension = D3D12_DSV_DIMENSION_TEXTURE2DMS;
++            g.dev->lpVtbl->CreateDepthStencilView(g.dev, zms, &dd, dsv_handle(LD_DSV_AATEST));
++            dd.ViewDimension = D3D12_DSV_DIMENSION_TEXTURE2D;
++            g.dev->lpVtbl->CreateDepthStencilView(g.dev, zl, &dd, dsv_handle(LD_DSV_AATEST + 1));
++            srv_write(SRV_AATEST_BASE + 2, d);
++            srv_write(SRV_AATEST_BASE + 3, s);
++            ld_aa_zsrv(SRV_AATEST_BASE + 4, zms, DXGI_FORMAT_R32_FLOAT_X8X24_TYPELESS, 1, 0);
++            ld_aa_zsrv(SRV_AATEST_BASE + 5, zms, DXGI_FORMAT_X32_TYPELESS_G8X24_UINT, 1, 1);
++            D3D12_UNORDERED_ACCESS_VIEW_DESC ud = {0};
++            ud.Format = DXGI_FORMAT_R32_FLOAT; ud.ViewDimension = D3D12_UAV_DIMENSION_TEXTURE2D;
++            g.dev->lpVtbl->CreateUnorderedAccessView(g.dev, snap, NULL, &ud, srv_cpu(SRV_AATEST_BASE + 6));
++            g_srv_desc_gen++;
++            u8* zb = (u8*)calloc((size_t)LW * LH, 4); u8* sb = (u8*)calloc((size_t)LW * LH, 1);
++            if (!zb || !sb ||
++                !ld_aa_zconvert(d, D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE, SRV_AATEST_BASE + 2, SRV_AATEST_BASE + 3,
++                                dsv_handle(LD_DSV_AATEST), PW, PH, 1) ||
++                !ld_aa_zsnap_res(zms, SRV_AATEST_BASE + 4, snap, D3D12_RESOURCE_STATE_UNORDERED_ACCESS,
++                                 SRV_AATEST_BASE + 6, LW, LH) ||
++                !ld_aa_readback(snap, 0, D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE, zb, LW * 4u, LH)) fail = "depth snapshot pass";
++            else if (memcmp(zb, a, (size_t)LW * LH * 4u)) fail = "depth snapshot is not bit-exact";
++            else if (!ld_aa_zconvert(zms, D3D12_RESOURCE_STATE_DEPTH_WRITE, SRV_AATEST_BASE + 4, SRV_AATEST_BASE + 5,
++                                     dsv_handle(LD_DSV_AATEST + 1), LW, LH, 0) ||
++                     !ld_aa_readback(zl, 0, D3D12_RESOURCE_STATE_DEPTH_WRITE, zb, LW * 4u, LH) ||
++                     !ld_aa_readback(zl, 1, D3D12_RESOURCE_STATE_DEPTH_WRITE, sb, LW, LH)) fail = "depth unresolve pass";
++            else {
++                if (memcmp(zb, a, (size_t)LW * LH * 4u)) fail = "depth unresolve is not bit-exact";
++                for (u32 i = 0; i < LW * LH && !fail; i++)
++                    if (sb[i] != (u8)sv[2u * i + 1u]) fail = "stencil round trip differs";
++            }
++            free(zb); free(sb);
++        }
++    }
++    ld_flush(LD_FLUSH_READBACK);   /* nothing recorded above is still in flight */
++    for (u32 i = 0; i < k.n; i++) k.r[i]->lpVtbl->Release(k.r[i]);
++    free(a); free(b);
++    fprintf(stderr, "[aa-selftest] %s%s (scale %ux%u, stencil %s, formats rgba8=%d fp16=%d r32f=%d)\n",
++            fail ? "FAIL: " : "PASS", fail ? fail : "", g_ld_iscale.x, g_ld_iscale.y,
++            g_ld_aa.stencil_ref ? "SV_StencilRef" : "per-bit", g_aa_pso_unres[0] != NULL, g_aa_pso_unres[1] != NULL,
++            g_aa_pso_unres[2] != NULL);
++    if (fail) ld_aa_refuse("the self-test failed");
++    return !fail;
++}
++
+ /* Preserve the last completed depth-writing pass before the guest clears or
+  * reuses its live zeta.  The replay renderer gets these bytes from its
+  * captured cross-frame memory image; live rendering must explicitly retain
+@@ -7846,6 +8903,8 @@
+         !g.depth_snapshot_pso)
+         return 0;
+     if (!z->had_write) return z->snapshot_valid;
++    /* KZ2 patch 6113: a zeta drawn at 2 samples since is read from its companion, sample k of pixel x to 2x + k */
++    if (ld_aa_zsync(slot - 1u, RSX_AA_EV_ZETA_SNAPSHOT) == RSX_AA_FORM_MS) return ld_aa_zsnap_ms(slot - 1u);
+ 
+     D3D12_GPU_DESCRIPTOR_HANDLE source_table, destination_table;
+     if (!depth_snapshot_descriptors(
+@@ -8074,6 +9133,7 @@
+ {
+     surface_t* s = &g.surfaces[si];
+     if (!ld_surf_rg16_on() || !s->tex || s->fmt != DXGI_FORMAT_R8G8B8A8_UNORM || !ld_surf_rg16_pso()) return -1;
++    ld_aa_sync(si, RSX_AA_EV_TEX_READ);   /* KZ2 patch 6113 */
+     if (s->rg16_src != s->tex) {   /* new surface resource: new copy */
+         if (s->rg16) retire_texture(s->rg16);
+         s->rg16 = NULL; s->rg16_state = 0;
+@@ -9048,7 +10108,7 @@
+ /* The PSO description build_pso used before the preload, shared with the workers. */
+ static void ld_pso_desc_fill(D3D12_GRAPHICS_PIPELINE_STATE_DESC* pd, D3D12_INPUT_ELEMENT_DESC il[16],
+                              ID3DBlob* vs, ID3DBlob* ps, const render_state_t* rs,
+-                             u32 input_count, const u8* attrs, int masked, int packed_offsets, int has_depth)
++                             u32 input_count, const u8* attrs, int masked, int packed_offsets, int has_depth, u32 aa_ms)
+ {
+     if (masked && packed_offsets == 2) {   /* patch 2076: GPU fetch, the element index only */
+         const D3D12_INPUT_ELEMENT_DESC e = { "VGIDX", 0, DXGI_FORMAT_R32_UINT, 0, 0,
+@@ -9082,6 +10142,11 @@
+                           : rs->rt_x32  ? DXGI_FORMAT_R32_FLOAT
+                                         : DXGI_FORMAT_R8G8B8A8_UNORM;
+     pd->SampleDesc.Count = 1;
++    if (aa_ms) {   /* KZ2 patch 6113: a 2-sample draw (ld_aa_draw_ms): the standard pattern, the guest's sample mask */
++        pd->SampleDesc.Count = aa_ms & 0xFFu;
++        pd->SampleDesc.Quality = LD_AA_STD_PATTERN;
++        if ((aa_ms >> 8) & 4u) pd->SampleMask = (aa_ms >> 8) & 3u;
++    }
+ }
+ 
+ static int ld_pso_needs_stream(const D3D12_GRAPHICS_PIPELINE_STATE_DESC* pd, const render_state_t* rs)
+@@ -9204,7 +10269,7 @@
+         D3D12_GRAPHICS_PIPELINE_STATE_DESC pd;
+         const int masked = (r->flags & LD_PL_FLAG_LAYOUT) != 0;
+         ld_pso_desc_fill(&pd, il, vs, ps, &r->rs, masked ? r->layout_count : RSX_DSP_NUM_VERTEX_ATTR, r->attrs,
+-                         masked, (r->flags & LD_PL_FLAG_PACKED) != 0, (r->flags & LD_PL_FLAG_DEPTH) != 0);
++                         masked, (r->flags & LD_PL_FLAG_PACKED) != 0, (r->flags & LD_PL_FLAG_DEPTH) != 0, 0u);
+         ID3D12PipelineState* pso = NULL;
+         int lib_hit = 0;
+         const LONGLONG tc = ld_pl_qpc();
+@@ -9354,6 +10419,8 @@
+                                                 * origin is the bottom and the program reads WPOS, else 0 */
+     u32 deriv_flip;                            /* KZ2 patch 2096: 1 when the program uses DDY on a bottom-origin
+                                                 * shader window, else 0 */
++    u32 aa_ms;                                 /* KZ2 patch 6113: ld_aa_draw_ms() of a 2-sample draw (2 | mask << 8),
++                                                * else 0 (every 1-sample key is unchanged) */
+     u32 iscale;                                /* KZ2 patch 2302: internal scale x | y << 8 when not native, else 0
+                                                 * (WPOS and DDX/DDY go back to guest pixels through it) */
+ } ld_xl_in;
+@@ -9680,6 +10747,8 @@
+     if (xi->deriv_flip) { const u32 tag = 0x44445900u | 0x46u; key = fnv1a(&tag, sizeof tag, key); }   /* KZ2 patch 2096 */
+     if (xi->iscale) { const u32 tag = 0x49534300u | 0x4Bu; key = fnv1a(&tag, sizeof tag, key);   /* KZ2 patch 2302 */
+                       key = fnv1a(&xi->iscale, sizeof xi->iscale, key); }
++    if (xi->aa_ms) { const u32 tag = 0x41414D00u | 0x32u; key = fnv1a(&tag, sizeof tag, key);   /* KZ2 patch 6113 */
++                     key = fnv1a(&xi->aa_ms, sizeof xi->aa_ms, key); }
+     if (masked_layout) {
+         static const u32 masked_layout_tag = 0x314B534Du; /* "MSK1" */
+         const u32 payload_stride =
+@@ -9740,6 +10809,7 @@
+ static void ld_pt_note(u64 key, const ld_xl_in* xi, int packed, int depth)
+ {
+     if (xi->iscale) return;   /* KZ2 patch 2302: a record has no field for the scale; templates are written at 1x */
++    if (xi->aa_ms) return;    /* KZ2 patch 6113: nor for the sample count; 2-sample pipelines are made on demand */
+     if (!rsx_pt_set_add(&g_pt.seen, key)) return;
+     if (!ld_fp_constants_buffered()) return;
+     if (g_pt.n_out == g_pt.cap_out) {
+@@ -9868,6 +10938,7 @@
+     const int fc = rsx_fp_collect_constants(fp->bytes, fp->size, cb);
+     if (fc < 0) { InterlockedIncrement(&g_pt.failed_xlate); return; }
+     ld_xl_in xi; memset(&xi, 0, sizeof xi);
++    xi.aa_ms = 0;   /* KZ2 patch 6113: templates are 1-sample */
+     xi.vp_uc = vp->bytes; xi.vp_instrs = r->vp_instrs; xi.vp_start = r->vp_start;
+     xi.layout = masked ? &lay : NULL; xi.vtex_mask = r->vtex_mask;
+     xi.fp_uc = fp->bytes; xi.fp_size = fp->size; xi.fp_ctrl = r->fp_ctrl; xi.cube_mask = r->cube_mask;
+@@ -9909,7 +10980,7 @@
+     D3D12_INPUT_ELEMENT_DESC il[16];
+     D3D12_GRAPHICS_PIPELINE_STATE_DESC pd;
+     ld_pso_desc_fill(&pd, il, vs, ps, &rs, masked ? r->layout_count : RSX_DSP_NUM_VERTEX_ATTR, r->attrs,
+-                     masked, packed, (r->flags & RSX_PT_FLAG_DEPTH) != 0);
++                     masked, packed, (r->flags & RSX_PT_FLAG_DEPTH) != 0, 0u);
+     ID3D12PipelineState* pso = NULL;
+     int lib_hit = 0;
+     const LONGLONG tc = ld_pt_qpc();
+@@ -10330,7 +11401,7 @@
+         masked_layout ? masked_layout->count : RSX_DSP_NUM_VERTEX_ATTR;
+     D3D12_GRAPHICS_PIPELINE_STATE_DESC pd;   /* patch 2031: shared with the preload workers */
+     ld_pso_desc_fill(&pd, il, vs, ps, rs, input_count, masked_layout ? masked_layout->attrs : NULL,
+-                     masked_layout != NULL, packed_offsets, g.depth != NULL);
++                     masked_layout != NULL, packed_offsets, g.depth != NULL, g_ld_pso_samples);   /* KZ2 patch 6113 */
+     g_ld_pl_last_vs_hash = vs_hash; g_ld_pl_last_vs_len = vs_length;
+     g_ld_pl_last_ps_hash = ps_hash; g_ld_pl_last_ps_len = ps_length;
+     ID3D12PipelineState* pso = NULL;
+@@ -10385,6 +11456,7 @@
+     char* vs_src; char* ps_src;           /* NUL-terminated copies of the final HLSL */
+     ID3DBlob* vs; ID3DBlob* ps;           /* in: found by the walker (or NULL); out: compiled */
+     u8 vs_new, ps_new, masked, packed, depth;
++    u32 aa_ms;                            /* KZ2 patch 6113: g_ld_pso_samples at submit */
+     rsx_apso_blob *vs_e, *ps_e;           /* in-flight compile entries this job owns (vs_own/ps_own) or waits for */
+     u8 vs_own, ps_own;
+     render_state_t rs;
+@@ -10470,7 +11542,7 @@
+             D3D12_INPUT_ELEMENT_DESC il[16];
+             D3D12_GRAPHICS_PIPELINE_STATE_DESC pd;
+             ld_pso_desc_fill(&pd, il, j->vs, j->ps, &j->rs, j->masked ? j->layout.count : RSX_DSP_NUM_VERTEX_ATTR,
+-                             j->masked ? j->layout.attrs : NULL, j->masked, j->packed, j->depth);
++                             j->masked ? j->layout.attrs : NULL, j->masked, j->packed, j->depth, j->aa_ms);
+             int lib_hit = 0;
+             if (FAILED(ld_pl_create(&pd, &j->rs, j->key, &j->pso, &lib_hit))) j->pso = NULL;
+         }
+@@ -10526,6 +11598,7 @@
+     if (!j->ps) { int own = 0; j->ps_e = rsx_apso_blob_acquire(&g_apso.tab, 'P', j->ps_src, j->ps_len, j->ps_hash, &own); j->ps_own = (u8)own; }
+     j->key = key; j->rs = *rs;
+     j->masked = masked_layout != NULL; j->packed = (u8)packed; j->depth = g.depth != NULL;   /* 2076: 0/1/2 */
++    j->aa_ms = g_ld_pso_samples;   /* KZ2 patch 6113 */
+     if (masked_layout) j->layout = *masked_layout;
+     { LARGE_INTEGER q; QueryPerformanceCounter(&q); j->t_submit = q.QuadPart; }
+     EnterCriticalSection(&g_apso.cs);
+@@ -10567,7 +11640,8 @@
+         if (j->pso) {
+             g_ld_pl_last_vs_hash = j->vs_hash; g_ld_pl_last_vs_len = j->vs_len;
+             g_ld_pl_last_ps_hash = j->ps_hash; g_ld_pl_last_ps_len = j->ps_len;
+-            ld_pl_record(j->key, &j->rs, j->masked ? &j->layout : NULL, j->packed, j->depth);
++            if (!j->aa_ms)   /* KZ2 patch 6113: the library preload has no field for the sample count */
++                ld_pl_record(j->key, &j->rs, j->masked ? &j->layout : NULL, j->packed, j->depth);
+         } else g_apso.failed++;
+         int merged = 0;
+         RSX_APSO_MERGE(g.psos, g.n_psos, j->key, j->pso, merged);
+@@ -11154,7 +12228,9 @@
+     xi.vp_branch_bits = rsx_dsp_reg(&g.rsx, 0x1FF8u);   /* hashed only for BRB/CLB programs; the HLSL of others ignores it */
+     xi.vgpu = masked_layout && packed_payload == 2;   /* patch 2076 */
+     xi.wpos_aa = 0;   /* KZ2 patch 2088 */
+-    if (ld_wpos_aa_on()) {
++    xi.aa_ms = ld_aa_draw_ms();   /* KZ2 patch 6113: on a 2-sample target SV_Position and derivatives are per pixel */
++    g_ld_pso_samples = xi.aa_ms;
++    if (ld_wpos_aa_on() && !xi.aa_ms) {
+         rsx_dsp_surface wsf;
+         rsx_dsp_get_surface(&g.rsx, &wsf);
+         if (wsf.aa_sx != 1u || wsf.aa_sy != 1u) xi.wpos_aa = wsf.aa_sx | (wsf.aa_sy << 8);
+@@ -11367,7 +12443,7 @@
+         LDW_T0(bp_t0);
+         pso = build_pso(
+             vs_hlsl, ps_hlsl, &rs, masked_layout, packed_payload, key);
+-        if (pso) ld_pl_record(key, &rs, masked_layout, packed_payload, g.depth != NULL);   /* patch 2031 */
++        if (pso && !g_ld_pso_samples) ld_pl_record(key, &rs, masked_layout, packed_payload, g.depth != NULL);   /* patch 2031; 6113 */
+         /* Patch 2042 (diagnostic): LD_PSO_KEYLOG=<file> writes one line per PSO built this session with
+          * the key's components and the HLSL hashes, so two sessions' lines show which component
+          * keeps the keys from repeating (54 of 4,933 stored keys used). */
+@@ -13250,6 +14326,7 @@
+     ld_flush(LD_FLUSH_MOVIE);
+     const float transparent[4] = {0, 0, 0, 0};
+     for (u32 i = 0; i < g.n_surfaces; i++) {
++        ld_aa_sync(i, RSX_AA_EV_COPY_DST);   /* KZ2 patch 6113 */
+         g.list->lpVtbl->ClearRenderTargetView(
+             g.list, rtv_handle(LD_SWAP_BUFFERS + i), transparent, 0, NULL);
+         ld_surface_note_write(i, LD_SURFACE_WRITE_OTHER);
+@@ -13392,6 +14469,7 @@
+     ld_td_flip();   /* patch 2033 */
+     ld_vg_frame();  /* patch 2076 */
+     ld_vr_frame();  /* KZ2 patch 6080 */
++    ld_aa_frame();  /* KZ2 patch 6113 */
+     g_ld_frames++;
+     ld_movie_reset_rings();
+ }
+@@ -15786,6 +16864,7 @@
+         } else if (sampled >= 0) {
+             tsk_plain = 0;   /* KZ2 patch 6084 */
+             if (g_gv_on) { ld_gv_drain(); ld_gv_validate((u32)sampled); }   /* patch 2017 */
++            ld_aa_sync((u32)sampled, RSX_AA_EV_TEX_READ);   /* KZ2 patch 6113: binds read the layout form */
+             /* LD_ALIAS_DBG also reports the HIT. A texture that aliases a render
+              * surface when it should not is exactly as interesting as one that
+              * fails to alias when it should, and only the miss was visible --
+@@ -15928,6 +17007,12 @@
+     }
+     LDW_ADD(RSX_PERF_W_D_TEXLOOP_T, texloop_t0);
+     LDS_OUT();
++    /* KZ2 patch 6113: the sample count get_pso keyed this draw's pipeline with (0 = 1-sample). A 2-sample draw's
++     * companions are made current here, before any descriptor table or render state of the draw is recorded (the
++     * conversions record their own); a draw that cannot be bound at that count is dropped and counted. */
++    const u32 aa_ms = g_ld_pso_samples;
++    if (g_ld_aa.on || g_ld_aa.log) ld_aa_ctl_note(aa_ms != 0);
++    if (!ld_aa_draw_prepare(aa_ms, mrt, n_mrt, current_zslot)) { g_ld_stats.group_drop_surface++; return; }
+     LDW_T0(desc_t0);   /* patch 2045 */
+     LDS_IN(RSX_SPB_DESC);   /* KZ2 patch 6091 */
+     const u32 required_srv_tables = 1u + (vtex_mask != 0);
+@@ -15960,11 +17045,12 @@
+     const int sm_on = ld_state_memo_on();   /* patch 2045: state memo valid for this list? */
+     if (sm_on && g_ld_sm.gen != g_ld_sm_gen) { memset(&g_ld_sm, 0, sizeof g_ld_sm); g_ld_sm.gen = g_ld_sm_gen; }
+     LDW_T0(omrt_t0);
+-    D3D12_CPU_DESCRIPTOR_HANDLE rtv = rtv_handle(LD_SWAP_BUFFERS + target);
++    D3D12_CPU_DESCRIPTOR_HANDLE rtv = rtv_handle((aa_ms ? LD_RTV_AAMS_BASE : LD_SWAP_BUFFERS) + target);   /* 6113 */
+     D3D12_CPU_DESCRIPTOR_HANDLE dsv; int have_dsv = 0;
+     float ph_sx = 1.0f, ph_sy = 1.0f;   /* patch 6052 */
+     if (g.depth) {
+-        dsv = dsv_handle(current_zslot);
++        dsv = aa_ms && current_zslot ? dsv_handle(LD_DSV_AAMS_BASE + current_zslot - 1u)   /* KZ2 patch 6113 */
++                                     : dsv_handle(current_zslot);
+         have_dsv = 1;
+         if (current_zslot) {
+             zdepth_t* z = &g.zdepths[current_zslot - 1];
+@@ -15990,7 +17076,7 @@
+         D3D12_CPU_DESCRIPTOR_HANDLE rtvs[4];
+         rtvs[0] = rtv;
+         for (u32 r = 1; r < n_mrt; r++)
+-            rtvs[r] = rtv_handle(LD_SWAP_BUFFERS + mrt[r]);
++            rtvs[r] = rtv_handle((aa_ms ? LD_RTV_AAMS_BASE : LD_SWAP_BUFFERS) + mrt[r]);   /* KZ2 patch 6113 */
+         int same = sm_on && g_ld_sm.n_mrt == n_mrt && g_ld_sm.have_dsv == have_dsv &&
+                    (!have_dsv || g_ld_sm.dsv == dsv.ptr);
+         for (u32 r = 0; same && r < n_mrt; r++) if (g_ld_sm.rtv[r] != rtvs[r].ptr) same = 0;
+@@ -16112,13 +17198,17 @@
+         (LONG)(g.surfaces[target].w ? g.surfaces[target].w : g.width),
+         (LONG)(g.surfaces[target].h ? g.surfaces[target].h : g.height)
+     };
++    /* KZ2 patch 6113: a 2-sample target is the pixel extent; the viewport, the surface rect and the scissor go to it
++     * by the internal scale alone (no sample grid), as on the RSX. */
++    if (aa_ms) { sc.right /= (LONG)sf.aa_sx; sc.bottom /= (LONG)sf.aa_sy; }
+     /* KZ2 patch 2300: W x H and the surface rect are guest samples, the guest scissor is pixels; the host's viewport
+      * and scissor are physical. The surface rect goes to physical by the internal scale, the scissor by the AA grid
+      * composed with it (rsx_internal_scale.h order), and they are intersected there: the same rectangle as
+      * intersecting in samples and scaling after, and the identity at the native scale. A refused viewport keeps the
+      * sample extent; a refused scissor clips everything. */
+     const rsx_iscale_grid isc = ld_iscale();
+-    { const rsx_iscale_extent vs = { sf.clip_w ? sf.clip_w : g.width, sf.clip_h ? sf.clip_h : g.height };
++    { rsx_iscale_extent vs = { sf.clip_w ? sf.clip_w : g.width, sf.clip_h ? sf.clip_h : g.height };
++      if (aa_ms) { vs.w /= sf.aa_sx; vs.h /= sf.aa_sy; }   /* KZ2 patch 6113 */
+       rsx_iscale_extent vph;
+       const rsx_iscale_status st = rsx_iscale_map_extent(vs, isc, &vph);
+       if (st == RSX_ISCALE_OK) { dvp.Width = (float)vph.w; dvp.Height = (float)vph.h; }
+@@ -16143,7 +17233,8 @@
+         rsx_iscale_rect gs = { 0u, 0u, 0u, 0u }, px;
+         rsx_iscale_grid cg;
+         rsx_iscale_status st = rsx_iscale_rect_from_origin_size(sh & 0xFFFFu, sv & 0xFFFFu, sh >> 16, sv >> 16, &px);
+-        if (st == RSX_ISCALE_OK) st = rsx_iscale_compose(rsx_iscale_grid_make(sf.aa_sx, sf.aa_sy), isc, &cg);
++        if (st == RSX_ISCALE_OK)   /* KZ2 patch 6113: no sample grid on a 2-sample target */
++            st = rsx_iscale_compose(aa_ms ? rsx_iscale_native() : rsx_iscale_grid_make(sf.aa_sx, sf.aa_sy), isc, &cg);
+         if (st == RSX_ISCALE_OK) st = rsx_iscale_map_rect(px, cg, &gs);
+         const LONG sx = (LONG)gs.left, sxe = (LONG)gs.right;
+         const LONG sy = (LONG)gs.top, sye = (LONG)gs.bottom;
+@@ -16401,6 +17492,20 @@
+     g_ld_stats.clears++;
+     const u32 target = current_surface();
+     if (target == LD_INVALID_SURFACE) { g_ld_stats.clear_drop_surface++; return; }
++    /* KZ2 patch 6113: a clear of a 2-sample draw target (ld_aa_draw_ms) clears its companions, in pixels; a clear of
++     * memory that has companions through a 1x binding writes the layout form (REINTERPRET). */
++    int aa_c = 0;
++    if (ld_aa_draw_ms() && !g_ph_cur) {
++        const int zc = (mask & (RSX_CLEAR_DEPTH | RSX_CLEAR_STENCIL)) && g.depth;
++        u32 aa_z = 0;
++        if (zc) { rsx_dsp_surface asf; rsx_dsp_get_surface(&g.rsx, &asf);
++                  aa_z = zdepth_get(asf.zeta_location, asf.zeta_offset, asf.clip_w, asf.clip_h); }
++        if (!zc || aa_z) {   /* the shared depth is 1-sample: such a clear stays on the 1-sample path */
++            if (ld_aa_surface_ms(target) && (!aa_z || ld_aa_zeta_ms(aa_z - 1u))) aa_c = 1;
++            else ld_aa_refuse("a companion could not be made for a clear");
++        }
++        if (aa_c) g_ld_aa.clears++;
++    }
+     if (rsx_live_draw_a010_probe_active() && target < 64)
+         g_ld_a010_probe_touched |= 1ull << target;
+     if (ld_target_trace_enabled()) {
+@@ -16430,7 +17535,7 @@
+                 rsx_dsp_reg(&g.rsx, M_COLOR_MASK), rsx_dsp_clear_color(&g.rsx));
+         fflush(s_csv_file);
+     }
+-    D3D12_CPU_DESCRIPTOR_HANDLE rtv = rtv_handle(LD_SWAP_BUFFERS + target);
++    D3D12_CPU_DESCRIPTOR_HANDLE rtv = rtv_handle((aa_c ? LD_RTV_AAMS_BASE : LD_SWAP_BUFFERS) + target);   /* 6113 */
+     int ph_clear = 0;   /* patch 6052: a clear of the display buffer after the tap goes to the HUD target */
+     /* Patch 2006: CLEAR_SURFACE is limited to the surface clip and the scissor rectangle (RPCS3 clears
+      * the scissor region too). KZ3 clears one cell of its 512x512 glyph cache (0x3A00000) at a time;
+@@ -16442,6 +17547,7 @@
+       rsx_dsp_get_surface(&g.rsx, &csf);
+       if (!off && csf.clip_w && csf.clip_h) {
+           LONG l = 0, t = 0, r = (LONG)csf.clip_w, b = (LONG)csf.clip_h;
++          if (aa_c) { r /= (LONG)csf.aa_sx; b /= (LONG)csf.aa_sy; }   /* KZ2 patch 6113: the companion is pixels */
+           if (g.rsx.seen[M_SCISSOR_HORIZONTAL >> 2] || g.rsx.seen[M_SCISSOR_VERTICAL >> 2]) {
+               const u32 sh = rsx_dsp_reg(&g.rsx, M_SCISSOR_HORIZONTAL);
+               const u32 sv = rsx_dsp_reg(&g.rsx, M_SCISSOR_VERTICAL);
+@@ -16450,7 +17556,7 @@
+               static int aa_on = -1;
+               if (aa_on < 0) { const char* e = getenv("LD_CLEAR_AA_SCISSOR"); aa_on = e ? atoi(e) != 0 : 1; }
+               /* Patch 2300: by its endpoints, checked; a refused scissor clears nothing. */
+-              const rsx_iscale_grid aa = aa_on ? rsx_iscale_grid_make(csf.aa_sx, csf.aa_sy) : rsx_iscale_native();
++              const rsx_iscale_grid aa = aa_on && !aa_c ? rsx_iscale_grid_make(csf.aa_sx, csf.aa_sy) : rsx_iscale_native();
+               rsx_iscale_rect px, sm;
+               rsx_iscale_status st = rsx_iscale_rect_from_origin_size(sh & 0xFFFFu, sv & 0xFFFFu, sh >> 16, sv >> 16, &px);
+               if (st == RSX_ISCALE_OK) st = rsx_iscale_map_rect(px, aa, &sm);
+@@ -16485,6 +17591,7 @@
+         { static int ct = -1;
+           if (ct < 0) ct = getenv("LD_CLEAR_TEST") ? 1 : 0;
+           if (ct) { col[0] = 1.0f; col[1] = 0.0f; col[2] = 1.0f; col[3] = 1.0f; } }
++        ld_aa_sync(target, aa_c ? RSX_AA_EV_CLEAR : RSX_AA_EV_REINTERPRET);   /* KZ2 patch 6113 */
+         ph_clear = ld_ph_clear(target, &rtv, &crect, n_crect, mask);
+         g.list->lpVtbl->ClearRenderTargetView(g.list, rtv, col, n_crect, n_crect ? &crect : NULL);
+         (void)ph_clear;
+@@ -16498,6 +17605,10 @@
+         const u32 zslot = zdepth_get(sf.zeta_location, sf.zeta_offset,
+                                      sf.clip_w, sf.clip_h);
+         D3D12_CPU_DESCRIPTOR_HANDLE dsv = dsv_handle(zslot);
++        if (zslot) {   /* KZ2 patch 6113 */
++            ld_aa_zsync(zslot - 1u, aa_c ? RSX_AA_EV_CLEAR : RSX_AA_EV_REINTERPRET);
++            if (aa_c) dsv = dsv_handle(LD_DSV_AAMS_BASE + zslot - 1u);
++        }
+         D3D12_CLEAR_FLAGS clear_flags = (D3D12_CLEAR_FLAGS)0;
+         if (mask & RSX_CLEAR_DEPTH)
+             clear_flags = (D3D12_CLEAR_FLAGS)(clear_flags | D3D12_CLEAR_FLAG_DEPTH);
+@@ -16958,6 +18069,7 @@
+     rsx_upscale* up = ld_up_get(&sh);
+     surface_t* s = &g.surfaces[target];
+     if (!up || !s->tex || s->fmt != DXGI_FORMAT_R8G8B8A8_UNORM || !g_dm_bb_w || !g_dm_bb_h) return;
++    ld_aa_sync(target, RSX_AA_EV_TEX_READ);   /* KZ2 patch 6113 */
+     const rsx_dm_rect r = rsx_dm_rect_for((int)s->w, (int)s->h, (int)g_dm_bb_w, (int)g_dm_bb_h, g_dm_scaling, g_dm_filter);
+     if (!rsx_upscale_wants_pass(up, s->w, s->h, (uint32_t)r.w, (uint32_t)r.h)) return;
+     if (!ld_ph_targets((u32)r.w, (u32)r.h)) return;
+@@ -17692,7 +18804,7 @@
+     /* RTV heap: [0..1] backbuffers, [2..] surface cache */
+     D3D12_DESCRIPTOR_HEAP_DESC hd = {0};
+     hd.Type = D3D12_DESCRIPTOR_HEAP_TYPE_RTV;
+-    hd.NumDescriptors = LD_SWAP_BUFFERS + 2u * MAX_SURFACES;   /* KZ2 patch 2302: + the native companions */
++    hd.NumDescriptors = LD_RTV_AA_END;   /* KZ2 patch 2302: + the native companions; 6113: + the 2-sample ones */
+     g.dev->lpVtbl->CreateDescriptorHeap(g.dev, &hd, &IID_ID3D12DescriptorHeap, (void**)&g.rtv_heap);
+     g.rtv_step = g.dev->lpVtbl->GetDescriptorHandleIncrementSize(g.dev, D3D12_DESCRIPTOR_HEAP_TYPE_RTV);
+     ld_dm_get_buffers();   /* patch 2095 */
+@@ -17770,7 +18882,7 @@
+ 
+     /* SRV heaps */
+     hd.Type = D3D12_DESCRIPTOR_HEAP_TYPE_CBV_SRV_UAV;
+-    hd.NumDescriptors = SRV_CPU_HEAP_SLOTS + MAX_SURFACES; hd.Flags = D3D12_DESCRIPTOR_HEAP_FLAG_NONE;
++    hd.NumDescriptors = SRV_AA_END; hd.Flags = D3D12_DESCRIPTOR_HEAP_FLAG_NONE;   /* 2302 + 6113 companions */
+     g.dev->lpVtbl->CreateDescriptorHeap(g.dev, &hd, &IID_ID3D12DescriptorHeap, (void**)&g.srv_cpu_heap);
+     hd.NumDescriptors = SRV_RING_TABLES * SRV_TABLE_SIZE;
+     hd.Flags = D3D12_DESCRIPTOR_HEAP_FLAG_SHADER_VISIBLE;
+@@ -17856,7 +18968,7 @@
+     /* depth */
+     D3D12_DESCRIPTOR_HEAP_DESC dhd = {0};
+     dhd.Type = D3D12_DESCRIPTOR_HEAP_TYPE_DSV;
+-    dhd.NumDescriptors = 1 + MAX_SURFACES;
++    dhd.NumDescriptors = LD_DSV_AA_END;   /* KZ2 patch 6113: + the 2-sample zetas and the self-test's */
+     g.dev->lpVtbl->CreateDescriptorHeap(g.dev, &dhd, &IID_ID3D12DescriptorHeap, (void**)&g.dsv_heap);
+     g.dsv_step = g.dev->lpVtbl->GetDescriptorHandleIncrementSize(
+         g.dev, D3D12_DESCRIPTOR_HEAP_TYPE_DSV);
+@@ -17884,6 +18996,7 @@
+         return -1;
+     ld_pl_start();   /* patch 2031: PSO preload workers (LD_PSO_PRELOAD=0 records only) */
+     ld_pt_start();   /* patch 2071: pipeline template export / prewarm */
++    ld_aa_init();    /* KZ2 patch 6113: LD_AA_DIAG2's pipelines (the scale is set) */
+ 
+     static const u8 white[4] = {255, 255, 255, 255};
+     g.white_tex = create_texture_rgba(white, 1, 1);
+@@ -17904,6 +19017,7 @@
+ 
+     g.ready = 1;
+     g.enabled = 1;
++    if (g_ld_aa.on && g_ld_aa.selftest) ld_aa_selftest();   /* KZ2 patch 6113: LD_AA_SELFTEST=1 */
+     return 0;
+ }
+ 
+@@ -18046,6 +19160,7 @@
+             ld_flush(LD_FLUSH_MOVIE);
+             const float black[4] = {0, 0, 0, 1};
+             for (u32 i = 0; i < g.n_surfaces; i++) {
++                ld_aa_sync(i, RSX_AA_EV_COPY_DST);   /* KZ2 patch 6113 */
+                 g.list->lpVtbl->ClearRenderTargetView(
+                     g.list, rtv_handle(LD_SWAP_BUFFERS + i), black, 0, NULL);
+                 ld_surface_note_write(i, LD_SURFACE_WRITE_OTHER);
+@@ -18590,6 +19705,7 @@
+     const u32 pitch = (width * texel + 255) & ~255u;
+     if ((u64)width * height * texel > out_bytes) return -1;
+     /* KZ2 patch 2302: the guest's view, w x h (the companion of a scaled surface, refreshed now) */
++    ld_aa_sync((u32)(surface - g.surfaces), RSX_AA_EV_DEBUG_READ);   /* KZ2 patch 6113 */
+     ID3D12Resource* const view = ld_is_down((u32)(surface - g.surfaces));
+     if (!view) return -1;
+     D3D12_HEAP_PROPERTIES hp = {0}; hp.Type = D3D12_HEAP_TYPE_READBACK;
+@@ -18653,6 +19769,7 @@
+     const u64 s0 = sf->offset, s1 = s0 + (u64)gp * (sf->h - 1u) + (u64)sf->w * texel;
+     /* Patch 2017: guest bytes newer than the GPU's (a guest write behind
+      * live-draw) go into the surface first, so the write-back keeps them. */
++    ld_aa_sync(i, RSX_AA_EV_WRITEBACK);   /* KZ2 patch 6113: first the draws, into the layout form */
+     ld_gv_validate(i);
+     u8* gm = (u8*)guest_ptr(location, sf->offset, (u32)(s1 - s0));
+     t_ld_ws = LD_WS_WB;   /* patch 2081 diagnostic tag */
+@@ -18846,6 +19963,7 @@
+                 if (!sf->tex || gp < sf->w * texel) continue;
+                 if (!guest_ptr(sf->location, sf->offset, gp * (sf->h - 1u) + sf->w * texel)) continue;
+                 /* Patch 2017: guest bytes newer than the GPU's go into the surface first. */
++                ld_aa_sync(i, RSX_AA_EV_WRITEBACK);   /* KZ2 patch 6113: first the draws, into the layout form */
+                 ld_gv_validate(i);
+                 if (ld_rb_record(i, nrec)) rec[nrec++] = i;
+             }
+@@ -19080,6 +20198,7 @@
+     surface_t* sf = &g.surfaces[i];
+     if (!sf->tex || sf->fmt != DXGI_FORMAT_R8G8B8A8_UNORM || sf->w < 640u || sf->h < 360u) return 0;
+     if (g_aa_frame[i] == g_ld_frames + 1u) return 0;
++    ld_aa_sync(i, RSX_AA_EV_COPY_DST);   /* KZ2 patch 6113: filters the layout form in place */
+     /* KZ2 patch 2302: the pass runs over the host image (physical extent; w x h at the native scale) */
+     const u32 pw = sf->phys_w, ph = sf->phys_h;
+     if (!ld_host_aa_pipeline() || !ld_host_aa_target(pw, ph)) return 0;
+@@ -19212,6 +20331,7 @@
+     if (!ld_gamma_enabled() || !(gm > 0.0f) || gm == 1.0f || i >= MAX_SURFACES) return NULL;
+     surface_t* sf = &g.surfaces[i];
+     if (!sf->tex || sf->fmt != DXGI_FORMAT_R8G8B8A8_UNORM) return NULL;
++    ld_aa_sync(i, RSX_AA_EV_TEX_READ);   /* KZ2 patch 6113 */
+     const u32 pw = sf->phys_w, ph = sf->phys_h;   /* KZ2 patch 2302: over the host image, as the present shows it */
+     if (!ld_gamma_pipeline() || !ld_host_aa_target(pw, ph)) return NULL;
+     if (g.srv_ring_used >= SRV_RING_TABLES) return NULL;
+@@ -19897,6 +21017,7 @@
+           ld_trace_target("present", target, buffer_id);
+           last_present_target = target;
+       } }
++    ld_aa_sync(target, RSX_AA_EV_TEX_READ);   /* KZ2 patch 6113: the present shows the layout form */
+     ID3D12Resource* srcimg = presented_surface->tex;
+     /* patch 6052: a frame tapped before its HUD shows the output-size HUD target (FSR already ran on the scene) */
+     D3D12_RESOURCE_STATES ph_state = D3D12_RESOURCE_STATE_RENDER_TARGET;
+@@ -20018,6 +21139,7 @@
+     ld_td_flip();   /* patch 2033 */
+     ld_vg_frame();  /* patch 2076 */
+     ld_vr_frame();  /* KZ2 patch 6080 */
++    ld_aa_frame();  /* KZ2 patch 6113 */
+     g_ld_frames++;
+ #if defined(YZ_PERF_PROFILE)
+     ld_profile_present(g_ld_frames);

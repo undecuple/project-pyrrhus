@@ -709,7 +709,7 @@ GAMEPLAY_INI = "gameplay.ini"
 # source and compares.
 GAMEPLAY_INI_TEXT = """; Project Pyrrhus gameplay settings. Created with the defaults when this file was missing; the launcher
 ; never overwrites it. The game reads it at start. An environment variable (KZ2_AIM_ASSIST, KZ2_AIM_ASSIST_STRENGTH,
-; KZ2_CROUCH_TOGGLE, KZ2_COVER_TOGGLE, KZ2_MOTION, KZ2_DSU_PORT, KZ2_MOUSE_*) wins over this file for one run. A wrong value is ignored (the default stays).
+; KZ2_CROUCH_TOGGLE, KZ2_COVER_TOGGLE, KZ2_MOTION, KZ2_DSU_PORT, KZ2_MOUSE_*, KZ2_AUDIO_STEREO) wins over this file for one run. A wrong value is ignored (the default stays).
 ; Booleans: 1/0, on/off, true/false, yes/no.
 
 [gameplay]
@@ -739,6 +739,11 @@ mouse_zoom_sensitivity = 1.0
 mouse_yaw = 0.022
 ; mouse_invert_y = 0 | 1. 1: moving the mouse up looks down.
 mouse_invert_y = 0
+
+[audio]
+; stereo = auto | 0 | 1. 1: the game is told the output is stereo and makes its own stereo mix (headphones, stereo
+; speakers). 0: the game mixes 5.1 and the port folds it down to stereo. auto: this version's default (0).
+stereo = auto
 """
 
 

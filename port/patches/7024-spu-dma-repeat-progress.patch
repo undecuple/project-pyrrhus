@@ -1,0 +1,92 @@
+KZ2 patch 7024 (SPU, public issue #118, candidate, default off): the SPU DMA repeat watchdog (mfc_submit,
+runtime/spu/spu_dma.h) tells a working job from a polling one by its registers (KZ2_DMA_REPEAT_PROGRESS=1).
+The watchdog counts identical transfers (same EA and LSA) in a row; from the 256th on it yields for
+SPU_DMA_REPEAT_BACKOFF_MS (2) of wall time and then sleeps 1 ms per transfer. Killzone 2's AI.TerrainReappearance
+(image 46, elf_00d88000, LS pc 0x041B0) re-fetches the same 512-byte block to LS 0x5C00 272..1189 times in a row as
+part of its work (one GET per item, many items in one block; the lifted loop computes the EA per item and does a
+lot of float work between GETs). Past 2 ms each GET then cost Sleep(1), about 1 ms or more under Wine, so a job that
+finishes in a few ms ran 0.3..1 s, and the PPU main thread, which waits for it (0x0056F290 polls the counter at
+0x00F2DB58 that the task decrements), froze for as long (issue #118: 2..4 freezes over 400 ms a minute in combat).
+A poll (image 2, the WWS job manager, pc 0x025F4 re-reading EA 0x11091880 inside its GETLLAR/PUTLLC retry loop)
+reloads everything it computes from the unchanged data, so its registers come out the same at every repeat.
+With the switch on, the watchdog hashes the register file (all 128 registers) from the repeat before the limit on;
+a repeat whose hash differs from the previous one is not backed off while the episode is younger than
+KZ2_DMA_REPEAT_PROGRESS_MS (default 100). Repeats with an unchanged register file back off as before; the halt after
+SPU_DMA_REPEAT_SECS is unchanged. Guest state never differs (only host sleeps); off by default because it changes
+timing. Not taken: the issue's own proposal (SPU_DMA_REPEAT_BACKOFF_MS=20, a time-only rule), which still sleeps a
+slower machine's longer burst and lets every real poll spin 10x longer before it backs off.
+Host test: tools/spu/test_dma_repeat_progress.sh (switch off: a moving job is still slept; switch on: a moving job is
+not, a poll still is, the 100 ms bound and the 30 s halt hold).
+
+diff --git a/runtime/spu/spu_dma.h b/runtime/spu/spu_dma.h
+--- a/runtime/spu/spu_dma.h
++++ b/runtime/spu/spu_dma.h
+@@ -1023,6 +1023,22 @@
+     return (uint64_t)ts.tv_sec * 1000000u + (uint64_t)ts.tv_nsec / 1000u;
+ #endif
+ }
++/* KZ2 patch 7024: a 64-bit digest of the SPU register file (all 128 registers), for the repeat watchdog's
++ * "did the job move between these two identical transfers" test. Order-sensitive (a rotate per register), so two
++ * registers trading values still reads as a change. */
++static inline uint64_t spu_dma_repeat_sig(const spu_context* spu)
++{
++    uint64_t h = 0x9E3779B97F4A7C15ull;
++    const uint8_t* p = (const uint8_t*)&spu->gpr[0];
++    for (unsigned i = 0; i < 128u * 16u; i += 16u) {
++        uint64_t lo, hi;
++        memcpy(&lo, p + i, 8); memcpy(&hi, p + i + 8, 8);
++        h = (h ^ lo) * 0xFF51AFD7ED558CCDull;
++        h = ((h << 31) | (h >> 33)) ^ hi;
++        h *= 0xC4CEB9FE1A85EC53ull;
++    }
++    return h;
++}
+ static SPU_THREAD_LOCAL struct {
+     uint64_t start_us, lines, episodes;
+     uint32_t start_pc, size;
+@@ -1379,7 +1395,7 @@
+      * time. Below that, back off 1 ms per repeat rather than spinning. */
+     /* One thread-local object: every Darwin TLV access is a call, and this
+      * runs on every MFC command. */
+-    { static SPU_THREAD_LOCAL struct { uint32_t last_ea, last_lsa, rep; unsigned long long since; } t_rep;
++    { static SPU_THREAD_LOCAL struct { uint32_t last_ea, last_lsa, rep; unsigned long long since; uint64_t sig; } t_rep;
+ #define s_last_ea  t_rep.last_ea
+ #define s_last_lsa t_rep.last_lsa
+ #define s_rep      t_rep.rep
+@@ -1399,7 +1415,28 @@
+        * only when such episodes are. Unset: no cost beyond the existing test. */
+       static int64_t s_log = -1;
+       if (s_log < 0) { const char* e = getenv("SPU_DMA_REPEAT_LOG"); s_log = e ? atoll(e) : 0; }
++      /* KZ2 patch 7024 (issue #118): KZ2_DMA_REPEAT_PROGRESS=1 (default off) tells a job that is working from one
++       * that is polling. A poll re-reads a word until another agent changes it, and between two of its reads the
++       * SPU's registers come out the same (nothing it computes depends on anything but the unchanged data). A job
++       * that re-fetches one block while it walks its own work (Killzone 2's AI.TerrainReappearance, image 46,
++       * LS pc 0x041B0: 272..1189 identical 512-byte GETs in a few ms, per item) has different registers at each
++       * GET. So: from the repeat before the limit on, hash the register file at each repeat; a repeat whose hash
++       * differs from the previous one's made progress and is not backed off (no yield, no sleep) while the
++       * episode is younger than KZ2_DMA_REPEAT_PROGRESS_MS (default 100, a bound on the CPU a poll with a changing
++       * spin counter can burn). Repeats with an unchanged register file back off exactly as before, and the halt
++       * after SPU_DMA_REPEAT_SECS is unchanged. Only the host-side sleeps differ; guest state never does. */
++      static int s_prog = -1; static unsigned long long s_prog_ms;
++      if (s_prog < 0) { const char* e = getenv("KZ2_DMA_REPEAT_PROGRESS_MS");
++                        s_prog_ms = e ? strtoull(e, 0, 0) : 100u;
++                        e = getenv("KZ2_DMA_REPEAT_PROGRESS");
++                        s_prog = (e && *e && *e != '0') ? 1 : 0; }
+       if ((uint32_t)ea == s_last_ea && lsa == s_last_lsa) {
++          int moved = 0;   /* KZ2 patch 7024 */
++          if (__builtin_expect(s_prog, 0) && s_rep + 2u >= s_limit) {
++              const uint64_t sig = spu_dma_repeat_sig(spu);
++              moved = sig != t_rep.sig;
++              t_rep.sig = sig;
++          }
+           if (++s_rep >= s_limit) {
+               unsigned long long now = ps3_ms_now();
+               if (!s_since) {
+@@ -1423,6 +1460,7 @@
+                * poller is the frame's longest job. Yield for the first
+                * SPU_DMA_REPEAT_BACKOFF_MS (default 2) of an episode, where a
+                * healthy wait ends, and back off 1 ms per repeat after that. */
++              else if (moved && now - s_since < s_prog_ms) { }   /* KZ2 patch 7024: working, not polling */
+               else if (now - s_since < s_backoff_ms) SwitchToThread();
+               else Sleep(1);
+           }

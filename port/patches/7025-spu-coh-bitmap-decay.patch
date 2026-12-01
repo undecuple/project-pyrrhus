@@ -1,0 +1,229 @@
+KZ2 patch 7025 (SPU, public issue #121, candidate, default off): the SPU reserved-line bitmap decays
+(KZ2_COH_DECAY_MS=N; runtime/spu/spu_coherency.c).
+Every PPU store, and every SPU DMA PUT, tests a bitmap of 128-byte lines that SPUs have reserved with GETLLAR; on a
+marked line it takes the line's stripe and notifies (ppu_resv_break_line, watches, the park kick, the registry walk
+that kills live SPU reservations). The bitmap only ever gained bits, so a line one job reserved once (a dependency
+counter, a work-queue slot) stayed marked after the memory went back to the PPU. Issue #121 measured about 130,000
+such lines in 0x14xxxxxx..0x15xxxxxx after 7 minutes, about 1.17 M notifies a second from the PPU main thread with
+0.06 % of them on a live reservation, and the notify, the PPU reservation break and the stripe locks at about a
+quarter of the main thread's busy time.
+With N > 0, a GETLLAR (an SPU thread, never the PPU) sweeps the bitmap every N ms under every stripe: it clears the
+4 KiB bitmap pages that took a new mark since the last sweep, puts back the lines marked with no holder
+(spu_coh_reserve(NULL, ...): upstream #423's watches and KZ2 7014's park kick lines, kept in a second bitmap that
+never decays) and the lines of every live SPU reservation. A GETLLAR marks its line again inside its sequence window,
+so one that overlaps a sweep fails its sequence check and re-marks on the retry. Exact under the switch: a store
+takes the locked, notifying path whenever an SPU holds a live reservation on its line, or the line is watched or a
+kick line. Differs: on a line with none of these, a store no longer calls ppu_resv_break_line (so a PPU lwarx/stwcx.
+pair there is not cancelled by a store to ANOTHER word of its line, as on every line no SPU ever reserved), and the
+first-mark window of the unlocked check-then-store (present before for each line's first mark) reopens after each
+sweep that cleared the line. ASSUMPTION: neither is guest-visible in Killzone 2 (the timed A/B has to confirm it).
+KZ2_COH_DECAY_LOG=1: a [coh-decay] line every 64 sweeps (cleared, kept live, kept pinned). The issue's reporter
+tried clearing at the store (clear, fence, rescan the registry each time) and measured no gain; the sweep keeps the
+bitmap read-mostly instead and puts no extra work on the PPU's store path.
+Host test: tools/spu/test_coh_decay.sh (switch off: lines stay marked; on: consumed lines unmarked, live, pinned and
+watched lines kept, re-mark after a sweep, same-bytes store still fails the PUTLLC, stress with a sweeper thread).
+
+diff --git a/runtime/spu/spu_coherency.c b/runtime/spu/spu_coherency.c
+--- a/runtime/spu/spu_coherency.c
++++ b/runtime/spu/spu_coherency.c
+@@ -299,11 +299,18 @@
+     LL_ST(s_st_drop, 1);
+ }
+ 
++/* KZ2 patch 7025 (issue #121): the decaying bitmap, KZ2_COH_DECAY_MS (see "The reserved-line bitmap" below). */
++static int spu_coh_decay_ms(void);
++static void spu_coh_decay_mark(uint32_t ea);
++static void spu_coh_decay_tick(void);
++
+ /* GETLLAR: 128 bytes from guest `mem` (ea's line) into `ls` and the
+  * reservation snapshot, and the reservation published, as one instant. */
+ void spu_ll_getllar(spu_context* ctx, uint32_t ea, uint8_t* ls, const uint8_t* mem)
+ {
+     if (spu_ll_stats_on()) spu_ll_stats_tick();
++    const int decay = spu_coh_decay_ms() > 0;   /* KZ2 patch 7025 */
++    if (decay) spu_coh_decay_tick();             /* may sweep: no stripe is held here */
+     spu_coh_reserve(ctx, ea);      /* bitmap mark (+ registry add under all stripes): before any read */
+     __atomic_thread_fence(__ATOMIC_SEQ_CST);
+     if (__atomic_load_n(&ctx->resv_valid, __ATOMIC_ACQUIRE) && ((ctx->resv_ea ^ ea) & ~127u))
+@@ -320,6 +327,10 @@
+                 }
+                 continue;
+             }
++            /* KZ2 patch 7025: mark again inside the sequence window. A sweep holds every stripe, so one that
++             * cleared the bit after the mark above either ended before read_begin (this mark is after it) or
++             * changes the sequence and this try is retried; one after the publish sees the reservation. */
++            if (decay) spu_coh_decay_mark(ea);
+             memcpy(ls, mem, 128);
+             if (!spu_ll_read_valid(ea, s)) { LL_ST(s_st_retry, 1); continue; }
+             memcpy(ctx->resv_line, ls, 128);
+@@ -334,6 +345,7 @@
+     }
+     uint64_t m = spu_ll_mask(ea, 1);
+     spu_ll_lock_mask(m);
++    if (decay) spu_coh_decay_mark(ea);   /* KZ2 patch 7025: a sweep cannot run while the stripe is held */
+     memcpy(ls, mem, 128);
+     memcpy(ctx->resv_line, ls, 128);
+     __atomic_store_n(&ctx->resv_ea, ea, __ATOMIC_RELAXED);
+@@ -357,7 +369,7 @@
+ #define SPU_COH_LINES       (1u << (32 - SPU_COH_LINE_SHIFT))   /* 2^25 lines */
+ #define SPU_COH_BITMAP_SZ   (SPU_COH_LINES / 8)                 /* 4 MiB */
+ 
+-static unsigned char s_coh_bitmap[SPU_COH_BITMAP_SZ];
++static unsigned char s_coh_bitmap[SPU_COH_BITMAP_SZ] __attribute__((aligned(4096)));   /* KZ2 7025: whole words */
+ 
+ /* Zero until the first GETLLAR anywhere. Keeps the PPU fast path off the
+  * bitmap entirely for a title that runs no SPU code, and keeps every existing
+@@ -440,6 +452,123 @@
+ /* KZ2 patch 7014: see spu_coherency.h. Off (0): one relaxed load per notify. */
+ volatile uint32_t g_spu_coh_kick_line = 0;
+ void (*volatile g_spu_coh_kick_fn)(uint32_t line) = 0;
++/* KZ2 patch 7025 (issue #121): KZ2_COH_DECAY_MS=N (default 0 = off: lines stay marked for the whole run, as
++ * before). With N > 0 the bitmap keeps a line marked only while it is in use: every N ms a GETLLAR (on an SPU
++ * thread, never the PPU) takes every stripe and sweeps the bitmap. It clears the 4 KiB bitmap pages that took a
++ * new mark since the last sweep, puts back every line marked with no holder (spu_coh_reserve(NULL, ...): the
++ * upstream #423 watches and KZ2 7014's park kick lines, kept in s_coh_pinned, which never decays) and every line an
++ * SPU holds a live reservation on now. Why: a line one SPU reserved once (a job's dependency counter, a work-queue
++ * slot) stayed marked after the memory went back to the PPU, so every later PPU store to it took the stripe and a
++ * notify that found nobody (issue #121: about 1.17 M notifies/s on the main thread in a heavy scene, 0.06 % of
++ * them on a live reservation, about a quarter of its busy time).
++ *
++ * What stays exact: a PPU store or SPU PUT takes the locked, notifying path whenever an SPU holds a reservation on
++ * the line (a sweep runs under every stripe, so no PUTLLC compare/commit and no locked store is in flight; a
++ * reservation published before it is put back; a GETLLAR that overlaps it fails its sequence check and marks the
++ * line again on its retry; see spu_ll_getllar), and whenever the line is watched or is a park kick line.
++ * What differs: a store to a line with no live SPU reservation, no watch and no kick no longer calls
++ * ppu_resv_break_line, so on such a line a PPU lwarx/stwcx. pair is no longer cancelled by a plain PPU store or an
++ * SPU DMA PUT to ANOTHER word of the line. That is how every never-SPU-reserved line already behaves (the stwcx.
++ * value-CAS with the word-granular break, ppu_loader.cpp); with the sticky bitmap it held only on lines some SPU
++ * had once reserved. And a check-then-store PPU fast path that read a line unmarked just before a fresh mark can
++ * land unlocked: the same window as a line's first-ever mark without this switch, now open again after every sweep
++ * that cleared the line. ASSUMPTION: neither is guest-visible in Killzone 2; the timed A/B has to confirm it.
++ * KZ2_COH_DECAY_LOG=1: one [coh-decay] line every 64 sweeps (lines cleared, put back as live and as pinned). */
++static unsigned char s_coh_pinned[SPU_COH_BITMAP_SZ] __attribute__((aligned(4096)));
++#define SPU_COH_PAGES (SPU_COH_BITMAP_SZ >> 12)
++static unsigned char s_coh_dirty[SPU_COH_PAGES];         /* a bit was set in this 4 KiB page since its last sweep */
++static unsigned char s_coh_pinned_page[SPU_COH_PAGES];   /* this page holds a pinned line */
++static unsigned long long s_coh_next_sweep;
++static int s_coh_sweeping;
++unsigned long long g_spu_coh_sweeps, g_spu_coh_swept, g_spu_coh_kept_live, g_spu_coh_kept_pinned;
++#if defined(_WIN32)
++__declspec(dllimport) unsigned long long __stdcall GetTickCount64(void);
++#endif
++static unsigned long long spu_coh_ms(void)
++{
++#if defined(_WIN32)
++    return GetTickCount64();
++#else
++    struct timespec ts; clock_gettime(CLOCK_MONOTONIC, &ts);
++    return (unsigned long long)ts.tv_sec * 1000u + (unsigned long long)ts.tv_nsec / 1000000u;
++#endif
++}
++static int spu_coh_decay_ms(void)
++{
++    static int v = -1;
++    if (__builtin_expect(v < 0, 0)) { const char* e = getenv("KZ2_COH_DECAY_MS"); v = e ? atoi(e) : 0; if (v < 0) v = 0; }
++    return v;
++}
++static void spu_coh_decay_mark(uint32_t ea)
++{
++    const uint32_t line = ea >> SPU_COH_LINE_SHIFT;
++    const unsigned char bit = (unsigned char)(1u << (line & 7));
++    if (!(__atomic_load_n(&s_coh_bitmap[line >> 3], __ATOMIC_ACQUIRE) & bit)) {
++        __atomic_fetch_or(&s_coh_bitmap[line >> 3], bit, __ATOMIC_SEQ_CST);
++        __atomic_store_n(&s_coh_dirty[(line >> 3) >> 12], 1, __ATOMIC_SEQ_CST);   /* after the bit: see the sweep */
++    }
++}
++/* Every stripe held (spu_lockline_lock). A page's dirty flag is cleared before its bits, and a marker sets the
++ * flag after its bit, so a bit that survives a sweep always leaves its page dirty for the next one. */
++static void spu_coh_sweep(void)
++{
++    unsigned long long cleared = 0, live = 0, pinned = 0;
++    spu_lockline_lock();
++    for (unsigned p = 0; p < SPU_COH_PAGES; p++) {
++        if (!__atomic_load_n(&s_coh_dirty[p], __ATOMIC_ACQUIRE)) continue;
++        __atomic_store_n(&s_coh_dirty[p], 0, __ATOMIC_SEQ_CST);
++        uint64_t* w = (uint64_t*)(void*)(s_coh_bitmap + ((size_t)p << 12));
++        for (unsigned i = 0; i < 512u; i++) {
++            const uint64_t v = __atomic_load_n(&w[i], __ATOMIC_RELAXED);
++            if (v) { cleared += (unsigned)__builtin_popcountll(v); __atomic_store_n(&w[i], 0, __ATOMIC_SEQ_CST); }
++        }
++    }
++    __atomic_thread_fence(__ATOMIC_SEQ_CST);
++    /* Pinned lines: a pinner sets s_coh_pinned before the gate bit, so one racing this sweep is either seen here
++     * or sets the gate bit after the clear above. */
++    for (unsigned p = 0; p < SPU_COH_PAGES; p++) {
++        if (!__atomic_load_n(&s_coh_pinned_page[p], __ATOMIC_ACQUIRE)) continue;
++        const uint64_t* pw = (const uint64_t*)(const void*)(s_coh_pinned + ((size_t)p << 12));
++        uint64_t* w = (uint64_t*)(void*)(s_coh_bitmap + ((size_t)p << 12));
++        for (unsigned i = 0; i < 512u; i++) {
++            const uint64_t v = __atomic_load_n(&pw[i], __ATOMIC_RELAXED);
++            if (v) { pinned += (unsigned)__builtin_popcountll(v); __atomic_fetch_or(&w[i], v, __ATOMIC_SEQ_CST); }
++        }
++        __atomic_store_n(&s_coh_dirty[p], 1, __ATOMIC_SEQ_CST);
++    }
++    /* Live reservations: published (resv_valid 1) before this point; one being published now fails its sequence
++     * check against the stripes held here and marks its line again (spu_ll_getllar). */
++    SPU_COH_FOR_EACH(ch, i) {
++        spu_context* c = __atomic_load_n(&ch->slot[i], __ATOMIC_ACQUIRE);
++        if (!c || __atomic_load_n(&c->resv_valid, __ATOMIC_SEQ_CST) != 1) continue;
++        spu_coh_decay_mark(__atomic_load_n(&c->resv_ea, __ATOMIC_RELAXED));
++        live++;
++    }
++    spu_lockline_unlock();
++    const unsigned long long n = __atomic_add_fetch(&g_spu_coh_sweeps, 1, __ATOMIC_RELAXED);
++    __atomic_fetch_add(&g_spu_coh_swept, cleared, __ATOMIC_RELAXED);
++    __atomic_fetch_add(&g_spu_coh_kept_live, live, __ATOMIC_RELAXED);
++    __atomic_fetch_add(&g_spu_coh_kept_pinned, pinned, __ATOMIC_RELAXED);
++    if (PS3_GETENV_ONCE("KZ2_COH_DECAY_LOG") && (n % 64u) == 1u)
++        fprintf(stderr, "[coh-decay] sweep %llu: cleared %llu lines, kept %llu live + %llu pinned (run: %llu cleared)\n",
++                n, cleared, live, pinned, (unsigned long long)g_spu_coh_swept);
++}
++/* Called at a GETLLAR's start (no stripe held). Reads the clock every 256 GETLLARs per thread. */
++static void spu_coh_decay_tick(void)
++{
++    static __thread unsigned t_n;
++    if ((++t_n & 255u) != 1u) return;
++    const unsigned long long now = spu_coh_ms();
++    if (now < __atomic_load_n(&s_coh_next_sweep, __ATOMIC_RELAXED)) return;
++    int zero = 0;
++    if (!__atomic_compare_exchange_n(&s_coh_sweeping, &zero, 1, 0, __ATOMIC_ACQ_REL, __ATOMIC_RELAXED)) return;
++    __atomic_store_n(&s_coh_next_sweep, now + (unsigned long long)spu_coh_decay_ms(), __ATOMIC_RELAXED);
++    spu_coh_sweep();
++    __atomic_store_n(&s_coh_sweeping, 0, __ATOMIC_RELEASE);
++}
++/* Tests: one sweep now (no stripe held). */
++void spu_coh_decay_sweep_now(void) { spu_coh_sweep(); }
++
+ static inline void spu_coh_kick_check(uint32_t line)
+ {
+     if (__builtin_expect(__atomic_load_n(&g_spu_coh_kick_line, __ATOMIC_RELAXED) == line, 0) && line) {
+@@ -460,6 +589,13 @@
+     /* Patch 1056: GETLLAR calls this without a lock now (or under one
+      * stripe): atomic mark and a lock-free registry add. */
+     const unsigned char bit = (unsigned char)(1u << (line & 7));
++    if (__builtin_expect(spu_coh_decay_ms() > 0, 0)) {   /* KZ2 patch 7025 */
++        if (!ctx && !(__atomic_load_n(&s_coh_pinned[line >> 3], __ATOMIC_RELAXED) & bit)) {
++            __atomic_fetch_or(&s_coh_pinned[line >> 3], bit, __ATOMIC_SEQ_CST);   /* before the gate bit */
++            __atomic_store_n(&s_coh_pinned_page[(line >> 3) >> 12], 1, __ATOMIC_SEQ_CST);
++        }
++        spu_coh_decay_mark(ea);
++    } else
+     if (!(__atomic_load_n(&s_coh_bitmap[line >> 3], __ATOMIC_RELAXED) & bit))
+         __atomic_fetch_or(&s_coh_bitmap[line >> 3], bit, __ATOMIC_SEQ_CST);
+     if (!__atomic_load_n(&s_coh_armed, __ATOMIC_RELAXED)) __atomic_store_n(&s_coh_armed, 1, __ATOMIC_SEQ_CST);
+diff --git a/runtime/spu/spu_coherency.h b/runtime/spu/spu_coherency.h
+--- a/runtime/spu/spu_coherency.h
++++ b/runtime/spu/spu_coherency.h
+@@ -65,8 +65,11 @@
+  *
+  * Lines are marked and never unmarked. A line the SPURS kernel reserves is
+  * reserved again microseconds later, so unmarking would buy nothing; a stale
+- * mark costs one locked PPU store to a line the kernel owns anyway. */
++ * mark costs one locked PPU store to a line the kernel owns anyway.
++ * KZ2 patch 7025: not so for a line a job reserves once (issue #121), so with KZ2_COH_DECAY_MS=N (default off) a
++ * sweep every N ms unmarks the lines with no live reservation; a NULL ctx pins the line (never unmarked). */
+ void spu_coh_reserve(spu_context* ctx, uint32_t ea);
++void spu_coh_decay_sweep_now(void);   /* KZ2 patch 7025: tests (no stripe held) */
+ 
+ /* GETLLAR fast path: publish ctx's reservation of ea WITHOUT the lock-line
+  * lock, when ctx is already a registered holder and ea's line already marked.

@@ -1,0 +1,240 @@
+KZ2 patch 2190 (public issue #115, reported by Simon3Sarkis): shadow-compare pixel shaders compile on both compilers.
+Patch 2011's shadow compare declares SamplerComparisonState rsx_cmpF at register(s16 + F), matching live-draw's eight
+static comparison samplers at s16..s23 in the root signature, but every fragment program was compiled for ps_5_0, which
+has the sampler slots s0..s15 only and already gives all sixteen to rsx_samp[16] : register(s0). With Microsoft's
+d3dcompiler (native Windows) every program with a comparison sampler failed with "error X4509: maximum sampler register
+index exceeded, target has 16 slots, manual bind to slot s22 failed", its pipeline was never made, and its draws were
+dropped (drop{pso}: about 21,000 to 43,500 per scene run in the report). Root cause: the shader profile, not the sampler
+layout (the RSX has sixteen texture units, so s0..s15 cannot also hold the comparison samplers).
+Wine's d3dcompiler (Proton, Steam Deck) is the other way round: it compiles these programs at ps_5_0 (no slot limit
+there) and fails ps_5_1 with "E5017: Aborting due to not yet implemented feature: Shader model 5.1+ resource array"
+(rsx_samp[16] and rsx_tex[16] are arrays). The first form of this patch (2026-11-30) went straight to ps_5_1 for these
+programs and so dropped them under Proton, which drew them before (GPU run 2026-12-01, m3-2190 log).
+So the profile is chosen by trying: rsx_fp_ps_compile (rsx_fp_decompiler.c) compiles a fragment program at ps_5_0
+first, the pre-2190 compile exactly, and only when that fails for a text that binds a sampler register s16 or above
+(rsx_fp_ps_profile) retries at ps_5_1, which has no 16-slot sampler limit and runs with live-draw's version 1.0 root
+signature and register space 0 unchanged. Every site that compiles a fragment program goes through it (ld_compile_ps in
+rsx_live_draw.c): the walker (ld_pstat_compile), the async PSO workers (ld_apso_compile) and the PSO-template scout.
+Caches: the blob caches, the disk cache and the PSO keys are keyed by the HLSL text, not the profile; that stays
+consistent because the profile that compiles a given text is fixed for a given compiler (ps_5_0 is always tried first)
+and only successful compiles are stored, so no text is recompiled per frame or stored under two profiles. Programs
+without a sampler at s16+ never try ps_5_1 and keep their blobs and disk-cache entries. Default on, no switch: under
+Proton it is the pre-2190 behaviour, on Windows it only lets programs compile that could not compile before.
+Logs: a program with a comparison sampler prints which profile compiled it, once (it is cached from then on; first 64
+lines of a process): "[ps-profile] <site>: program <hash> (<n> bytes, sampler s16+) compiled at ps_5_1 (ps_5_0 failed)".
+The async workers and the scout dropped the compiler's diagnostic, so their failures showed only as drop{pso}: the
+first 16 final failures of a process there print one line, "[pso-async] <profile> compile failed: <first line>" (or
+[pso-template]), like the walker's existing [pso-fail] lines; a ps_5_0 failure that ps_5_1 then compiles is not one.
+The same profile split was the reporter's local fix (their patch 6112, LD_CMP_SM51=1); this patch is written for the
+port independently and decides by the sampler register, not by the declaration's type name.
+Host test tools/runtime/test_fp_ps_profile.sh (runs patch 2011's shadow-compare pass on a sample program and checks the
+profile and the compile order with a mock compiler for each platform; plain programs, s15, t/b registers and a length
+bound as negative controls; it fails if the order is reversed or the retry removed; details in the port notes).
+NOT VERIFIED IN THE GAME: needs a Windows run that shows drop{pso} at 0 for these programs and "[ps-profile] ... ps_5_1
+(ps_5_0 failed)" lines, a Proton run that shows "compiled at ps_5_0" lines and no E5017, and the shadows compared by eye
+with the PS3 or RPCS3 (compare function, filtering, bias: patch 2011's ASSUMPTIONs).
+
+--- a/libs/video/rsx_fp_decompiler.h
++++ b/libs/video/rsx_fp_decompiler.h
+@@ -108,6 +108,28 @@
+  * patched, or -1 if the buffer is too small. */
+ int rsx_fp_apply_shadow_compare(char* hlsl, u32 hlsl_size, u32 shadow_mask,
+                                 const u8 zfunc[16]);
++/* KZ2 patch 2190 (public issue #115): pixel shader profiles. Every live-draw
++ * fragment program declares rsx_samp[16] at s0..s15, and patch 2011's shadow
++ * compare adds comparison samplers at s16 + F. Microsoft's d3dcompiler
++ * rejects s16+ under ps_5_0 (X4509, sixteen slots) and needs ps_5_1; Wine's
++ * (Proton) takes them under ps_5_0 but cannot compile shader model 5.1
++ * resource arrays (E5017). So a fragment program is compiled at ps_5_0 first,
++ * the pre-2190 compile exactly, and only a program that binds s16+ and failed
++ * there is retried at ps_5_1 (rsx_fp_ps_compile).
++ * rsx_fp_ps_profile: the newest profile the text may need, "ps_5_1" when it
++ * binds a sampler register s16 or above, else "ps_5_0". A pure function of
++ * len bytes of the text the shader caches are keyed by. */
++const char* rsx_fp_ps_profile(const char* hlsl, u32 len);
++/* Attempt k (0, 1, ...) of the compile order: "ps_5_0" for k 0; for k 1
++ * "ps_5_1" when rsx_fp_ps_profile says so; else NULL (no more attempts). */
++const char* rsx_fp_ps_profile_at(const char* hlsl, u32 len, u32 k);
++/* Calls try_compile(ctx, profile) (nonzero = compiled) in that order and
++ * stops at the first success. Returns the profile that compiled, or NULL;
++ * *last (when last is not NULL) is the last profile tried. */
++typedef int (*rsx_fp_ps_compile_fn)(void* ctx, const char* profile);
++const char* rsx_fp_ps_compile(const char* hlsl, u32 len,
++                              rsx_fp_ps_compile_fn try_compile, void* ctx,
++                              const char** last);
+ int rsx_fp_apply_depth_argb(char* hlsl, u32 hlsl_size, u32 argb_mask,
+                             const u16 remap[16]);
+ int rsx_fp_apply_unnorm_scale(char* hlsl, u32 hlsl_size, u32 unnorm_mask,
+--- a/libs/video/rsx_fp_decompiler.c
++++ b/libs/video/rsx_fp_decompiler.c
+@@ -2064,6 +2064,55 @@
+     return patched;
+ }
+ 
++/* KZ2 patch 2190 (public issue #115): see rsx_fp_decompiler.h. Looks for
++ * "register(" [blanks] 's'|'S' digits with a value of 16 or more. A sampler
++ * array is not widened by its size: live-draw's only array, rsx_samp[16], sits
++ * at s0 and fills ps_5_0's slots exactly. */
++const char* rsx_fp_ps_profile(const char* hlsl, u32 len)
++{
++    static const char key[] = "register(";
++    const u32 kl = (u32)(sizeof key - 1u);
++    if (!hlsl) return "ps_5_0";
++    for (u32 i = 0; i + kl <= len; i++) {
++        if (hlsl[i] != 'r' || memcmp(hlsl + i, key, kl) != 0) continue;
++        u32 j = i + kl;
++        while (j < len && (hlsl[j] == ' ' || hlsl[j] == '\t')) j++;
++        if (j >= len || (hlsl[j] != 's' && hlsl[j] != 'S')) continue;
++        u32 n = 0, digits = 0;
++        for (j++; j < len && hlsl[j] >= '0' && hlsl[j] <= '9' && digits < 6u; j++, digits++)
++            n = n * 10u + (u32)(hlsl[j] - '0');
++        if (digits && n >= 16u) return "ps_5_1";
++    }
++    return "ps_5_0";
++}
++
++/* ps_5_0 always first: it is the profile every program compiled at before
++ * patch 2190, and the only one Wine's compiler takes with live-draw's resource
++ * arrays; ps_5_1 only as the retry for a program with a sampler at s16+. */
++const char* rsx_fp_ps_profile_at(const char* hlsl, u32 len, u32 k)
++{
++    if (k == 0u) return "ps_5_0";
++    if (k == 1u) {
++        const char* p = rsx_fp_ps_profile(hlsl, len);
++        return strcmp(p, "ps_5_0") != 0 ? p : NULL;
++    }
++    return NULL;
++}
++
++const char* rsx_fp_ps_compile(const char* hlsl, u32 len,
++                              rsx_fp_ps_compile_fn try_compile, void* ctx,
++                              const char** last)
++{
++    const char* p;
++    if (last) *last = NULL;
++    if (!try_compile) return NULL;
++    for (u32 k = 0u; (p = rsx_fp_ps_profile_at(hlsl, len, k)) != NULL; k++) {
++        if (last) *last = p;
++        if (try_compile(ctx, p)) return p;
++    }
++    return NULL;
++}
++
+ /*
+  * A8R8G8B8 read from a Z24S8 zeta (patch 2011): the game reinterprets the
+  * depth buffer's bytes. In guest memory a Z24S8 texel is the big-endian word
+--- a/libs/video/rsx_live_draw.c
++++ b/libs/video/rsx_live_draw.c
+@@ -7706,6 +7706,62 @@
+     return hr;
+ }
+ static ID3DBlob* shader_disk_cache_load(u32 stage, const char* source, u32 source_length, u64 hash);
++/* KZ2 patch 2190: the template scout and the async workers compiled off the walker and dropped the compiler's
++ * diagnostic, so a program that never compiles showed only as drop{pso} (public issue #115). The first 16 failures
++ * of the process print their first diagnostic line, as the walker's [pso-fail] lines do. */
++static void ld_compile_fail_log(const char* who, const char* target, ID3DBlob* err)
++{
++    static volatile LONG n;
++    if (InterlockedIncrement(&n) > 16) return;
++    const char* msg = err ? (const char*)err->lpVtbl->GetBufferPointer(err) : "no compiler diagnostic";
++    const size_t sz = err ? (size_t)err->lpVtbl->GetBufferSize(err) : strlen(msg);
++    size_t k = 0;
++    while (k < sz && k < 400u && msg[k] && msg[k] != '\n') k++;
++    fprintf(stderr, "[%s] %s compile failed: %.*s\n", who, target, (int)k, msg);
++}
++/* KZ2 patch 2190 (public issue #115): every fragment program compiles in rsx_fp_ps_compile's order, ps_5_0 and then,
++ * only when that failed for a program with a sampler at s16+ (patch 2011's comparison samplers), ps_5_1. Microsoft's
++ * d3dcompiler fails those at ps_5_0 (X4509) and compiles them at ps_5_1; Wine's (Proton) compiles them at ps_5_0 and
++ * fails ps_5_1 (E5017, SM 5.1 resource arrays). So each compiler gets the profile it takes, and every other program
++ * compiles exactly as before 2190. The blob caches, the disk cache and the PSO keys are keyed by the HLSL text only:
++ * consistent, because the profile that compiles a text is fixed for a given compiler and only successes are stored.
++ * pstat: through ld_pstat_compile (the walker's statistics). blob, err, hr: the last attempt's. */
++typedef struct {
++    const char* src;
++    u32 len;
++    int pstat;
++    ID3DBlob* blob;
++    ID3DBlob* err;
++    HRESULT hr;
++} ld_ps_compile_ctx;
++static int ld_ps_compile_try(void* p, const char* target)
++{
++    ld_ps_compile_ctx* c = (ld_ps_compile_ctx*)p;
++    if (c->err) { c->err->lpVtbl->Release(c->err); c->err = NULL; }
++    c->blob = NULL;
++    c->hr = c->pstat ? ld_pstat_compile(c->src, c->len, "xps", NULL, NULL, "main", target, 0, 0, &c->blob, &c->err)
++                     : D3DCompile(c->src, c->len, "xps", NULL, NULL, "main", target, 0, 0, &c->blob, &c->err);
++    if (FAILED(c->hr)) c->blob = NULL;
++    return SUCCEEDED(c->hr);
++}
++/* Returns the profile that compiled, or NULL. who names the site in the log; log_fail: print a final failure through
++ * ld_compile_fail_log (the walker prints its own [pso-fail] lines). A program with a sampler at s16+ prints the
++ * profile that compiled it, once: its blob is cached by its text from then on (first 64 lines of the process). */
++static const char* ld_compile_ps(ld_ps_compile_ctx* c, const char* who, u64 hash, int log_fail)
++{
++    const char* last = NULL;
++    const char* used = rsx_fp_ps_compile(c->src, c->len, ld_ps_compile_try, c, &last);
++    if (!used) {
++        if (log_fail) ld_compile_fail_log(who, last ? last : "ps_5_0", c->err);
++    } else if (strcmp(rsx_fp_ps_profile(c->src, c->len), "ps_5_0") != 0) {
++        static volatile LONG n;
++        if (InterlockedIncrement(&n) <= 64)
++            fprintf(stderr, "[ps-profile] %s: program %016llx (%u bytes, sampler s16+) compiled at %s%s\n", who,
++                    (unsigned long long)hash, (unsigned)c->len, used,
++                    strcmp(used, "ps_5_0") != 0 ? " (ps_5_0 failed)" : "");
++    }
++    return used;
++}
+ static ID3DBlob* ld_pstat_disk_load(u32 stage, const char* source, u32 source_length, u64 hash)
+ {
+     ID3DBlob* b = shader_disk_cache_load(stage, source, source_length, hash);
+@@ -8606,9 +8662,16 @@
+     ID3DBlob* blob = ld_pl_load_blob(stage, hash, len);
+     if (!blob) {
+         ID3DBlob* err = NULL;
+-        if (FAILED(D3DCompile(src, len, stage == 'V' ? "xvs" : "xps", NULL, NULL, "main", stage == 'V' ? "vs_5_0" : "ps_5_0",
+-                              0, 0, &blob, &err)))
++        /* KZ2 patch 2190: a fragment program compiles at ps_5_0, then at ps_5_1 when it has a sampler at s16+ and
++         * failed (ld_compile_ps, issue #115); and say why a compile failed (the first 16 here and in the workers). */
++        if (stage != 'V') {
++            ld_ps_compile_ctx c = { src, len, 0, NULL, NULL, S_OK };
++            ld_compile_ps(&c, "pso-template", hash, 1);
++            blob = c.blob; err = c.err;
++        } else if (FAILED(D3DCompile(src, len, "xvs", NULL, NULL, "main", "vs_5_0", 0, 0, &blob, &err))) {
+             blob = NULL;
++            ld_compile_fail_log("pso-template", "vs_5_0", err);
++        }
+         if (err) err->lpVtbl->Release(err);
+         if (blob) shader_disk_cache_store(stage, src, len, hash, blob);
+         EnterCriticalSection(&g_pt.cs);
+@@ -9064,9 +9127,11 @@
+             g_ld_profile.total.ps_compile_calls++;
+             const LONGLONG compile_begin = ld_profile_qpc();
+ #endif
+-            ps_hr = ld_pstat_compile(
+-                ps_hlsl, ps_length, "xps", NULL, NULL, "main",
+-                "ps_5_0", 0, 0, &ps, &err);
++            {   /* KZ2 patch 2190: ps_5_0, then ps_5_1 for a program with a sampler at s16+ that failed (issue #115) */
++                ld_ps_compile_ctx c = { ps_hlsl, ps_length, 1, NULL, err, S_OK };
++                ld_compile_ps(&c, "pso-walker", ps_hash, 0);
++                ps = c.blob; err = c.err; ps_hr = c.hr;
++            }
+ #if defined(YZ_PERF_PROFILE)
+             g_ld_profile.total.ps_compile_qpc +=
+                 (u64)(ld_profile_qpc() - compile_begin);
+@@ -9191,8 +9256,14 @@
+ {
+     ID3DBlob* err = NULL;
+     *out = NULL;
+-    if (FAILED(D3DCompile(src, len, target[0] == 'v' ? "xvs" : "xps", NULL, NULL, "main", target, 0, 0, out, &err)))
++    if (target[0] == 'p') {   /* KZ2 patch 2190: a fragment program ("ps_5_0") compiles in ld_compile_ps's order */
++        ld_ps_compile_ctx c = { src, len, 0, NULL, NULL, S_OK };
++        ld_compile_ps(&c, "pso-async", e ? (u64)e->hash : fnv1a(src, len, 1469598103934665603ull), 1);
++        *out = c.blob; err = c.err;
++    } else if (FAILED(D3DCompile(src, len, "xvs", NULL, NULL, "main", target, 0, 0, out, &err))) {
+         *out = NULL;
++        ld_compile_fail_log("pso-async", target, err);   /* KZ2 patch 2190 */
++    }
+     if (err) err->lpVtbl->Release(err);
+     if (e) {
+         if (*out) (*out)->lpVtbl->AddRef(*out);

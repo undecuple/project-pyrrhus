@@ -13,6 +13,8 @@ What goes in (the allowlist, RULES below; nothing else is ever copied):
                   eboot_ver.txt (written here: the EBOOT version the tree is built for, firstrun.tree_eboot_ver of the
                   repository, read from tools/lift.sh's constants; lift.sh itself is a developer tool and not shipped)
   re/             wws_jobs_v129.tsv, wws_jobs_v101.tsv (the SPU image tables, minus the sig16 and first_string columns)
+                  and spu/native_gates.tsv (the native SPU gate table lift_spu.py reads; issue #117: without it the
+                  first-run lift inserted no gate and no native SPU kernel ever ran)
   port/           port/kz2 (no tests) and port/cmake/*.cmake (the cross toolchain files firstrun.py uses)
   ps3recomp/      work/ps3recomp-patched (the patched toolkit, tools/ps3recomp-patched.sh) without
                   fw_spu/ (Sony firmware modules and code lifted from them: never shipped), scratch/, docs/, packaging/,
@@ -110,6 +112,8 @@ RULES = [
     ("tools/spu/lift_spu.py", "kz2-setup/spu/lift_spu.py", "file", {}),
     ("tools/spu/gen_spu_register.py", "kz2-setup/spu/gen_spu_register.py", "file", {}),
     ("tools/spu/kz2ver.py", "kz2-setup/spu/kz2ver.py", "file", {}),
+    # the native gate table lift_spu.py native_gates()/gate_cont_seeds() read from <root>/re/spu (issue #117; KZ3 #65)
+    ("re/spu/native_gates.tsv", "re/spu/native_gates.tsv", "file", {}),
     ("port/kz2", "port/kz2", "tree", {"skip_tests": True}),
     ("port/cmake", "port/cmake", "tree", {"include": ["*.cmake"]}),
     (TOOLKIT, "ps3recomp", "tree", {"exclude_dirs": ["fw_spu", "scratch", "docs", "packaging", ".github"]}),

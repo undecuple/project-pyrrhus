@@ -1,0 +1,141 @@
+KZ2 patch 6116 (issue #88; design step 3b): Metal eng_readback runs a synchronizeResource:
+blit (one command buffer, waited) before getBytes when the colour target is in Managed storage and the device has no
+unified memory (Intel/AMD Macs; the default storage mode of the engine's colour targets there), only with
+PS3RECOMP_ENG_SYNC_WB=1 (6115's switch; default 0: off, nothing changes). Without it getBytes
+reads a stale CPU copy and a write-back stores old bytes. Apple GPUs skip it. Test (Mac only, not run here):
+libs/video/tests/test_metal_managed_readback.m.
+diff --git a/libs/video/rsx_metal_backend.m b/libs/video/rsx_metal_backend.m
+--- a/libs/video/rsx_metal_backend.m
++++ b/libs/video/rsx_metal_backend.m
+@@ -4392,6 +4392,14 @@
+     eng_dump_frame(src);
+ }
+ 
++static int s_eng_managed_sync_always;   /* KZ2 patch 6116: tests only */
++static unsigned s_eng_managed_syncs;    /* KZ2 patch 6116: synchronizeResource blits run (tests read it) */
++static int eng_managed_sync_on(void)    /* KZ2 patch 6116: PS3RECOMP_ENG_SYNC_WB=1 (6115's switch), read once */
++{
++    static int on = -1;
++    if (on < 0) { const char* e = getenv("PS3RECOMP_ENG_SYNC_WB"); on = (e && *e && strcmp(e, "0") != 0) ? 1 : 0; }
++    return on;
++}
+ static void eng_readback(void* user, u32 surface, u32 x, u32 y, u32 w, u32 h,
+                          void* out, u32 out_pitch)
+ {
+@@ -4400,6 +4408,25 @@
+     if (!t || !out || !out_pitch || !w || !h) return;
+     if (x + w > [t width] || y + h > [t height]) return;
+     const uint64_t ft_t0 = PS3_FT_ON() ? ps3_ft_now() : 0;
++    /* KZ2 patch 6116 (issue #88, design step 3b): a colour target is created with the default storage mode, which is
++     * Managed on an Intel or AMD Mac. There the CPU copy is updated only by a synchronizeResource: blit, and getBytes
++     * without one returns whatever the CPU copy last held: the GPU's rendering never reaches guest memory. Apple GPUs
++     * share one memory (hasUnifiedMemory) and need no blit. s_eng_managed_sync_always: tests only, to run the blit on
++     * an Apple GPU too. Only with PS3RECOMP_ENG_SYNC_WB=1 (off by default). Not run on an Intel Mac yet. */
++    if ([t storageMode] == MTLStorageModeManaged &&
++        (s_eng_managed_sync_always || (eng_managed_sync_on() && ![s_dev hasUnifiedMemory]))) {
++        @autoreleasepool {
++            id<MTLCommandBuffer> cb = [s_queue commandBuffer];
++            id<MTLBlitCommandEncoder> blit = cb ? [cb blitCommandEncoder] : nil;
++            if (blit) {
++                [blit synchronizeResource:t];
++                [blit endEncoding];
++                [cb commit];
++                [cb waitUntilCompleted];
++                s_eng_managed_syncs++;
++            }
++        }
++    }
+     [t getBytes:out bytesPerRow:out_pitch
+      fromRegion:MTLRegionMake2D(x, y, w, h) mipmapLevel:0];
+     if (ft_t0) ps3_ft_span(PS3_FT_READBACK, 0, w, h, ft_t0, ps3_ft_now());
+diff --git a/libs/video/tests/test_metal_managed_readback.m b/libs/video/tests/test_metal_managed_readback.m
+new file mode 100644
+--- /dev/null
++++ b/libs/video/tests/test_metal_managed_readback.m
+@@ -0,0 +1,86 @@
++/* KZ2 patch 6116 (issue #88, design step 3b): eng_readback of a Managed-storage colour target returns what the GPU
++ * rendered. On an Intel or AMD Mac a render target created with the default storage mode is Managed, and getBytes reads
++ * the CPU copy, which only a synchronizeResource: blit updates; without it the engine's write-back to guest memory
++ * stores stale bytes. An Apple GPU has unified memory and skips the blit, so the test forces it there
++ * (s_eng_managed_sync_always) to run the same path; on an Intel Mac the default path is the one checked.
++ * No window or game data.
++ * clang -fobjc-arc -I include -I libs/video
++ * libs/video/tests/test_metal_managed_readback.m libs/video/rsx_texture_layout.c libs/video/rsx_shader_msl.cpp -lc++
++ * -Wl,-dead_strip -framework Metal -framework Cocoa -framework QuartzCore
++ * -o /tmp/test_metal_managed_readback && /tmp/test_metal_managed_readback */
++#include "../rsx_metal_backend.m"
++#include <stdio.h>
++static int failures, checks;
++#define CHECK(v, name) do { checks++; if (!(v)) { failures++; fprintf(stderr, "FAIL %s\n", name); } \
++                            else fprintf(stderr, "ok   %s\n", name); } while (0)
++
++/* A 4x3 target in the given storage mode, cleared on the GPU to (r, g, b, a). */
++static u32 cleared_target(MTLStorageMode mode, float r, float g, float b, float a)
++{
++    MTLTextureDescriptor* td = [MTLTextureDescriptor texture2DDescriptorWithPixelFormat:MTLPixelFormatRGBA8Unorm
++                                                                                  width:4 height:3 mipmapped:NO];
++    td.usage = MTLTextureUsageRenderTarget | MTLTextureUsageShaderRead;
++    td.storageMode = mode;
++    id<MTLTexture> t = [s_dev newTextureWithDescriptor:td];
++    if (!t) return 0;
++    MTLRenderPassDescriptor* rp = [MTLRenderPassDescriptor renderPassDescriptor];
++    rp.colorAttachments[0].texture = t;
++    rp.colorAttachments[0].loadAction = MTLLoadActionClear;
++    rp.colorAttachments[0].clearColor = MTLClearColorMake(r, g, b, a);
++    rp.colorAttachments[0].storeAction = MTLStoreActionStore;
++    id<MTLCommandBuffer> cb = [s_queue commandBuffer];
++    [[cb renderCommandEncoderWithDescriptor:rp] endEncoding];
++    [cb commit];
++    [cb waitUntilCompleted];
++    return eng_obj_add(t);
++}
++
++static int all_pixels(const u8* px, u8 r, u8 g, u8 b, u8 a)
++{
++    for (int i = 0; i < 12; i++)
++        if (px[4 * i] != r || px[4 * i + 1] != g || px[4 * i + 2] != b || px[4 * i + 3] != a) return 0;
++    return 1;
++}
++
++int main(void)
++{
++    setenv("PS3RECOMP_ENG_SYNC_WB", "1", 1);   /* the blit runs only with the switch on (read once) */
++    @autoreleasepool {
++        s_dev = MTLCreateSystemDefaultDevice(); CHECK(s_dev != nil, "Metal device"); if (!s_dev) return 1;
++        s_queue = [s_dev newCommandQueue]; CHECK(eng_init(NULL, 4, 3) == 0, "backend helpers");
++        fprintf(stderr, "device %s, unified memory %d\n", [[s_dev name] UTF8String], (int)[s_dev hasUnifiedMemory]);
++        u8 px[48];
++
++        /* 1. The default rule: the blit runs exactly when the target is Managed and memory is not unified. */
++        s_eng_managed_sync_always = 0;
++        u32 m = cleared_target(MTLStorageModeManaged, 1, 0, 0, 1);
++        CHECK(m != 0, "managed target");
++        unsigned before = s_eng_managed_syncs;
++        memset(px, 0x55, sizeof px);
++        eng_readback(NULL, m, 0, 0, 4, 3, px, 16);
++        CHECK(s_eng_managed_syncs - before == ([s_dev hasUnifiedMemory] ? 0u : 1u), "blit only without unified memory");
++        CHECK(all_pixels(px, 255, 0, 0, 255), "managed target reads back the GPU clear (red)");
++
++        /* 2. The blit path itself, forced (the only way to run it on an Apple GPU). */
++        s_eng_managed_sync_always = 1;
++        u32 m2 = cleared_target(MTLStorageModeManaged, 0, 1, 0, 1);
++        before = s_eng_managed_syncs;
++        memset(px, 0x55, sizeof px);
++        eng_readback(NULL, m2, 0, 0, 4, 3, px, 16);
++        CHECK(s_eng_managed_syncs - before == 1u, "forced blit ran once");
++        CHECK(all_pixels(px, 0, 255, 0, 255), "forced blit: the GPU clear (green)");
++
++        /* 3. A Shared target never takes the blit (Shared textures exist on Apple GPUs only). */
++        if ([s_dev hasUnifiedMemory]) {
++        u32 sh = cleared_target(MTLStorageModeShared, 0, 0, 1, 1);
++        before = s_eng_managed_syncs;
++        memset(px, 0x55, sizeof px);
++        eng_readback(NULL, sh, 0, 0, 4, 3, px, 16);
++        CHECK(s_eng_managed_syncs == before, "shared target: no blit");
++        CHECK(all_pixels(px, 0, 0, 255, 255), "shared target reads back the GPU clear (blue)");
++        }
++        s_eng_managed_sync_always = 0;
++    }
++    fprintf(stderr, "[metal_managed_readback] %s (%d of %d checks failed)\n", failures ? "FAIL" : "PASS", failures, checks);
++    return failures ? 1 : 0;
++}

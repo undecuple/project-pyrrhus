@@ -146,10 +146,14 @@ There is no ini file for the program itself. It reads these environment variable
 | `KZ2_PROMPTS` | Button prompt symbols: `ps3`, `ps4`, `xbox` or `keyboard`. Unset: chosen from the pad in use. |
 | `KZ2_DISPLAY` | `borderless`, `windowed` or `fullscreen`. Unset: the game's `display.ini` decides; with no `display.ini` a new install starts borderless (Alt+Enter switches to a window and back). |
 | `KZ2_SKIP_INTRO` | `0` shows the opening movie page, `1` starts at the main menu. Unset: Options > Display's saved **Skip intro (next start)** choice decides; the default is off. |
+| `KZ2_MOUSE_MOUNTED` | `0` turns mouse look off on mounted guns and the EXO's camera (on by default while mouse look is on). |
+| `KZ2_AUDIO_STEREO` | `1`: the game is told the sound output is stereo and makes its own stereo mix (headphones, stereo speakers). `0`: it is told 5.1 and the port folds its 5.1 mix down to stereo, as up to 0.1.14. Unset: `gameplay.ini` `[audio] stereo` decides; its default `auto` is `0` in this version. |
 | `KZ2_LUA_UNWIND` | `0` restores the previous guest jump behavior for diagnosis. Leave unset for corrected protected Lua error handling. |
 
 The same three gameplay choices can be kept in `gameplay.ini` next to `keybinds.ini` (the installer and the launcher create it with the defaults when it is missing and never overwrite it; the game only reads it):
 `[gameplay]` then `aim_assist = auto|on|off`, `crouch_toggle = 0|1`, `cover_toggle = 0|1`. The variables win for one run.
+The sound output choice is there too: `[audio]` then `stereo = auto|0|1` (as `KZ2_AUDIO_STEREO`; `auto` follows this
+version's default, which is `0`).
 
 The installer and the portable zip set these for you. They keep their choices in `kz2-install.ini` in the install
 folder: `[install] portable` (1 keeps saves and settings in that folder), `[online] check_updates` (0 by default; the
