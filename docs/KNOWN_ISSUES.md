@@ -157,7 +157,8 @@ If something does not start, see [TROUBLESHOOTING.md](TROUBLESHOOTING.md). If yo
   minutes with four jobs, and the installer's first-run build makes a `kz2.exe` of about 230 MB. At least 16 GB of RAM
   is advised (8 GB works with 2 jobs; see [requirements.md](requirements.md)).
 - The native macOS developer build is experimental. On the one Mac it has run on (an Apple M4 Pro) it boots, plays the
-  movies, shows the menu and plays into the first mission, in the contributor's own scripted runs. There the SPU post
+  movies, shows the menu and plays into the first mission, in the contributor's own scripted runs (its build and run
+  scripts and the Metal patches arrive with pull requests #93 and #96, which are still open). There the SPU post
   effects (depth of field, bloom, ILR/vignette, film grain) start off, because the SPU post chain reads inputs the Metal
   renderer does not keep in guest memory yet, and the Metal depth-bounds and depth-clamp emulation is off by default
   because menu text, in-game text and floor textures broke with it on. Physical controllers were not part of those runs.

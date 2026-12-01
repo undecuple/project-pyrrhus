@@ -1,6 +1,7 @@
 # Requirements
 
-An experimental native Apple-silicon developer build is described in [BUILDING.md](BUILDING.md#building-on-macos).
+An experimental native Apple-silicon developer build is described in [BUILDING.md](BUILDING.md#building-on-macos);
+its build and run scripts arrive with pull requests #93 and #96, which are still open.
 It has been run on one Mac only (an Apple M4 Pro), where it boots to the menu and plays into the first mission; other
 Macs and their requirements are untested. It needs Apple Clang, Python 3.11+, CMake/Ninja, SDL2/SDL3 and the
 glslang/SPIRV-Tools/SPIRV-Cross shader toolchain.
