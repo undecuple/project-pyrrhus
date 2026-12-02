@@ -8,7 +8,7 @@ offset = the release site, 1 NV406E 0x6C, 2 NV4097 0x1D70/0x1D74). The pointer (
 diff --git a/libs/video/rsx_draw_engine.c b/libs/video/rsx_draw_engine.c
 --- a/libs/video/rsx_draw_engine.c
 +++ b/libs/video/rsx_draw_engine.c
-@@ -774,6 +774,19 @@
+@@ -808,6 +808,19 @@ static u32 eng_transfer_bpp(rsx_be_format fmt)
      }
  }
  
@@ -28,7 +28,7 @@ diff --git a/libs/video/rsx_draw_engine.c b/libs/video/rsx_draw_engine.c
  /* The surface holding guest bytes [offset, offset + pitch * h), with the byte
   * position of `offset` inside its row (*xb) and its row (*y). Only a surface
   * laid out with the transfer's own pitch qualifies: another pitch puts the
-@@ -901,6 +914,7 @@
+@@ -935,6 +948,7 @@ void rsx_draw_engine_guest_read(u32 location, u32 offset, u32 pitch, u32 w, u32
          }
          memcpy(dst, src + skip, bytes);
      }
@@ -36,7 +36,7 @@ diff --git a/libs/video/rsx_draw_engine.c b/libs/video/rsx_draw_engine.c
  }
  
  void rsx_draw_engine_guest_wrote(u32 location, u32 offset, u32 pitch, u32 w, u32 h)
-@@ -1554,6 +1568,7 @@
+@@ -1590,6 +1604,7 @@ static int eng_zdepth_to_guest(u32 slot)
      }
      z->guest_dirty = 0;
      eng_textures_touch(z->location, z->offset, z->pitch * h);
@@ -44,14 +44,15 @@ diff --git a/libs/video/rsx_draw_engine.c b/libs/video/rsx_draw_engine.c
      if (eng_coherence_log())
          fprintf(stderr, "[rsx engine] depth 0x%08X (%s, pitch %u) %ux%u stored to guest memory\n",
                  z->offset, bpp == 2u ? "Z16" : "Z24S8", z->pitch, w, h);
-@@ -1565,18 +1580,26 @@
+@@ -1601,6 +1616,7 @@ static int eng_zdepth_to_guest(u32 slot)
  static void eng_zdepth_wrote(u32 slot, const rsx_dsp_surface* sf)
  {
      eng_zdepth* z = &g.zdepths[slot];
 +    const int was_dirty = z->guest_dirty;   /* KZ2 patch 6114 */
      z->depth_serial = ++g.write_serial;
      z->guest_dirty = 1;
-     z->zfmt = sf->depth_format;
+     /* KZ2 patch 2176: a depth write makes the snapshot stale. Only a clear invalidated it before, so a depth target
+@@ -1612,12 +1628,19 @@ static void eng_zdepth_wrote(u32 slot, const rsx_dsp_surface* sf)
      z->pitch = sf->zeta_pitch;
      z->used_w = sf->clip_w ? sf->clip_w : g.width;
      z->used_h = sf->clip_h ? sf->clip_h : g.height;
@@ -71,7 +72,7 @@ diff --git a/libs/video/rsx_draw_engine.c b/libs/video/rsx_draw_engine.c
          g.surfaces[targets[i]].color_serial = serial;
          g.surfaces[targets[i]].guest_dirty = 1;
      }
-@@ -2479,6 +2502,12 @@
+@@ -2640,6 +2663,12 @@ static u32 sink_bind_textures(const u32* target_slots, u32 n_targets,
           * program is skipped: resolving it would cost a cache check, and an
           * aliased surface a store to guest memory, for nothing. */
          if (!t.enabled || !((tex_used >> u) & 1u)) continue;
@@ -84,7 +85,7 @@ diff --git a/libs/video/rsx_draw_engine.c b/libs/video/rsx_draw_engine.c
          mask |= 1u << u;
          eng_decode_sampler(t.filter, t.wrap, t.control0, &samplers[u]);
          samplers[u].border = eng_border_class(t.format, t.border_color);
-@@ -3386,6 +3415,7 @@
+@@ -3559,6 +3588,7 @@ static void eng_present(u32 buffer_id)
  static void sink_flip(void* user, const rsx_dispatch* r, u32 arg)
  {
      (void)user; (void)r;
@@ -92,7 +93,7 @@ diff --git a/libs/video/rsx_draw_engine.c b/libs/video/rsx_draw_engine.c
      g.last_flip_buffer = arg & 7u;
      eng_present(g.last_flip_buffer);
  }
-@@ -3535,6 +3565,7 @@
+@@ -3765,6 +3795,7 @@ void rsx_draw_engine_present_buffer(u32 buffer_id)
  
  void rsx_draw_engine_note_flip(u32 buffer_id)
  {

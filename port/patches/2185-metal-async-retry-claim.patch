@@ -1,5 +1,8 @@
-KZ2 patch 2182: a background pipeline build and its walker retry never build the
+KZ2 patch 2185: a background pipeline build and its walker retry never build the
 same entry at once.
+
+(Numbered 2182 in pull request #96; renumbered 2185 when it landed, as main already had a
+patch 2182. It now applies after 2183 and 2184; the patched tree is the same either way.)
 
 Written for the Pyrrhus native Mac bring-up; no game code or RPCS3 code used.
 Licence: MIT (project LICENSE).
@@ -27,7 +30,7 @@ index ddd28dd..f9725a2 100644
      u32 result;                 /* 0 while in flight, the handle once done */
      int done;
      int inline_building;        /* a retry built it on the walker; the worker skips */
-+    int worker_building;        /* patch 2182: the worker took it; a retry waits for its result */
++    int worker_building;        /* patch 2185: the worker took it; a retry waits for its result */
      uint64_t queued_us;         /* ps3_ft_now() at insert, for the retry age gate */
      char* vs_hlsl;              /* the worker's own copies; freed on its way out */
      char* ps_hlsl;
@@ -44,7 +47,7 @@ index ddd28dd..f9725a2 100644
                  return;
              }
 -            if (!inline_bld) break;
-+            /* Patch 2182: claim the build under the lock, so a retry seen after
++            /* Patch 2185: claim the build under the lock, so a retry seen after
 +             * this point leaves it to the worker instead of compiling the same
 +             * texts the worker frees when it finishes. */
 +            if (!inline_bld) { b->worker_building = 1; pthread_mutex_unlock(&s_eng_build_lock); break; }

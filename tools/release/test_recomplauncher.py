@@ -13,7 +13,7 @@ recomplauncher.schema.json, read as text; nothing of theirs is copied here). Che
               prepare flag is one firstrun.py takes, the copy and the update are passed, nothing interactive; done
               names build/kz2.exe and build/build-stamp.json (launch.decide's "built"); the config file is
               install_ini.NAME; portable=1 for new files and check_updates=0 on every start (no self-update under the
-              launcher); exit_codes only kz2.exe's fixed codes (main.cpp TerminateProcess); each setting's values are accepted by firstrun's parsers, cover all of them, and its default
+              launcher); exit_codes only kz2.exe's fixed codes (main.cpp TerminateProcess or kz2_host_terminate); each setting's values are accepted by firstrun's parsers, cover all of them, and its default
               is the parser's value for a missing key
   packaging   assemble_payload copies it to the payload's top folder, pack_zip requires it, the release workflow packs
               that payload into exactly one zip (so the launcher's pick is the portable zip)
@@ -181,9 +181,10 @@ check(m["folders"]["logs"] == [{"path": "{install}/build/logs"}] and "build\\\\l
 
 ec = m.get("exit_codes", {})
 main_src = read("port/kz2/main.cpp")
-ended = set(re.findall(r"TerminateProcess\(GetCurrentProcess\(\), (\d+)\)", main_src))
+# main.cpp ends with a fixed code through kz2_host_terminate(N) (PR #93: TerminateProcess on Windows, _Exit elsewhere)
+ended = set(re.findall(r"(?:TerminateProcess\(GetCurrentProcess\(\), |kz2_host_terminate\()(\d+)\)", main_src))
 check(ec.get("0") == "ok" and set(ec) <= ended and "1" not in ec,
-      f"exit_codes: only kz2.exe's fixed TerminateProcess codes ({sorted(ended)}), 0 = ok, never the shared 1")
+      f"exit_codes: only kz2.exe's fixed exit codes ({sorted(ended)}), 0 = ok, never the shared 1")
 check('return rc' in launch_src, "launch.py returns the game's exit code (the launcher exe passes it on)")
 
 class _Sink:
