@@ -116,7 +116,8 @@ int main(int argc, char** argv)
 
 def main():
     if sys.platform != 'darwin':
-        raise SystemExit('The MTLBinaryArchive flow test requires macOS')
+        print('SKIP: the MTLBinaryArchive flow test needs macOS')
+        return
     with tempfile.TemporaryDirectory(prefix='kz2-pso-archive.') as tmp:
         src = Path(tmp) / 'pso_archive_test.m'
         bin_ = Path(tmp) / 'pso_archive_test'
