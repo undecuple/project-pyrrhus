@@ -8,7 +8,7 @@ pipeline's functions with their reflection data and rewrites the whole file on
 every serialize, and ten sessions took it from 10 MB to 1.17 GB -- every
 write-back after that cost more than the pipelines it saved, and the walker
 waited on the archive's lock through them (the 14-15 s drains returned with the
-6087 sleep timing). The R3 lesson (handoff, section 4) said as much: bound the
+6087 sleep timing). His Resistance 3 port found the same: bound the
 file, never let one grow.
 
 An archive over 64 MB is discarded at load (the pipelines rebuild, on the
