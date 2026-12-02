@@ -3,8 +3,7 @@
 What the native macOS series took from other MIT projects, what it checked and left out, and why. Credits and licence
 texts are in [NOTICE.md](../NOTICE.md). The macOS build itself is experimental: see
 [BUILDING.md](BUILDING.md#building-on-macos) for what has been run and [KNOWN_ISSUES.md](KNOWN_ISSUES.md) for what does
-not work yet. The patches 2173-2184, the `PS3_FTRACE` and `RSX_WALKER_PROF` switches and the macOS host named here
-arrive with pull requests #93 and #96, which are still open.
+not work yet.
 
 ## Synchronization backport (patch 3010)
 

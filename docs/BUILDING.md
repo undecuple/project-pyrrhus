@@ -168,8 +168,6 @@ ran to the end and produced `kz2.exe`, linked with the lifted SPU code. Step 5 w
 
 ## Building on macOS
 
-> **Not on main yet.** The macOS build and run scripts named below (`tools/build-kz2-macos.py`, `tools/lift-kz2-macos.py`, `tools/run-kz2-macos.py`, `tools/runtime/ffmpeg-lgpl-macos.sh`, `tools/runtime/test_macos_host.py`, `tools/test_macos_smoke.py`), the macOS host `port/kz2/kz2_macos_host.cpp` and the Metal patches 2173-2184 arrive with pull requests #93 and #96, which are still open. Until they are merged this section describes that work, not something you can build from this repository.
-
 **Experimental native ARM64 route.** It has been run on one Mac, an Apple M4 Pro, in the contributor's own runs,
 driven by `PAD_FILE` button and stick input (no physical controller): the language and gamma screens, the intro movies
 (H.264 and 5.1 AC-3 through the LGPL-only FFmpeg below), the title screen, the main menu, Continue and New Campaign,
