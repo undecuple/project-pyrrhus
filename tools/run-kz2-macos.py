@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Run the native game with read-only inputs, private writable data and no network.
+"""Run the native game under sandbox-exec with no network; it can read anywhere and write only to work/ and build/.
 
 The disc argument is a mounted/extracted directory containing PS3_GAME, not
 the ISO filename. Mount the ISO read-only before using this runner.

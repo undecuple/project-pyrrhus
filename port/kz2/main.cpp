@@ -344,9 +344,12 @@ static int kz2_rsx_pump(void) {
 
 [[noreturn]] static void kz2_host_terminate(unsigned code)
 {
-    fflush(NULL);
 #ifdef _WIN32
+    /* No fflush(NULL) here: a guest thread may hold a C stream lock, and the no-renderer (2) and guest-fatal (5) exits
+     * never flushed before TerminateProcess. The close (0) and watchdog (3) paths flush the log themselves first. */
     TerminateProcess(GetCurrentProcess(), code);
+#else
+    fflush(NULL);
 #endif
     // Other guest threads may hold C-runtime locks. Do not run exit handlers.
     _Exit((int)code);
