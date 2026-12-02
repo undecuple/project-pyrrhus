@@ -82,6 +82,9 @@ fi
 if [[ $GPU -eq 1 ]]; then
   args+=(--ro-bind /run/opengl-driver /run/opengl-driver)
   for d in /dev/nvidia* /dev/dri; do [[ -e $d ]] && args+=(--dev-bind "$d" "$d"); done
+  # KZ2_NTSYNC=1 (off by default, M20 2026-12-01): pass the host's /dev/ntsync so Proton can use ntsync; without it the
+  # minimal --dev /dev has no ntsync node and Wine falls back to fsync ("fsync: up and running." in proton.log).
+  [[ "${KZ2_NTSYNC:-0}" == 1 && -e /dev/ntsync ]] && args+=(--dev-bind /dev/ntsync /dev/ntsync)
   args+=(--ro-bind-try /sys /sys)
 fi
 
