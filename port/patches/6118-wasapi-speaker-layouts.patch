@@ -1,0 +1,491 @@
+Windows WASAPI speaker layouts and safe stereo fallback (MIT).
+
+diff --git a/libs/audio/cellAudio.c b/libs/audio/cellAudio.c
+--- a/libs/audio/cellAudio.c
++++ b/libs/audio/cellAudio.c
+@@ -24,6 +24,7 @@
+ #include <math.h>
+ #include "ps3emu/log_first.h"
+ #include "ps3emu/thread_name.h"
++#include "audio_output.h"
+ #include "audio_pace.h"   /* KZ2 patch 6024 */
+
+ /* Event-queue push/lookup (runtime/syscalls/sys_event.c). Forward-declared
+@@ -171,8 +172,15 @@
+     return s_audio_device_paced;
+ }
+
+-/* Output mix buffer (stereo, one block worth) */
+-static float s_mix_buffer[CELL_AUDIO_BLOCK_SAMPLES * 2];
++/* Interleaved host PCM, in the selected endpoint speaker order. */
++static float s_mix_buffer[CELL_AUDIO_BLOCK_SAMPLES * 6];
++static unsigned s_mix_channels = 2;
++static unsigned s_preferred_channels = 2;
++void cellAudioSetOutputMode(unsigned channels)
++{
++    if (!s_audio_initialized && (channels == 0 || channels == 2 || channels == 3 || channels == 6))
++        s_preferred_channels = channels;
++}
+
+ /* ---------------------------------------------------------------------------
+  * Host audio output backend
+@@ -294,6 +302,67 @@
+ }
+
+
++/* Request a speaker mask for multichannel PCM and retain the existing stereo
++ * waveform format for drivers that prefer it. */
++static HRESULT audio_wasapi_activate(IMMDevice* device)
++{
++    if (s_wasapi_client) {
++        s_wasapi_client->lpVtbl->Release(s_wasapi_client);
++        s_wasapi_client = NULL;
++    }
++    return device->lpVtbl->Activate(device, &IID_IAudioClient, CLSCTX_ALL,
++                                   NULL, (void**)&s_wasapi_client);
++}
++
++static HRESULT audio_wasapi_initialize(IMMDevice* device, AudioOutputFormat output,
++                                      REFERENCE_TIME duration)
++{
++    static const GUID float_pcm = {0x00000003,0x0000,0x0010,{0x80,0x00,0x00,0xAA,0x00,0x38,0x9B,0x71}};
++    WAVEFORMATEXTENSIBLE format = {0};
++    WAVEFORMATEX* wfx = &format.Format;
++    wfx->wFormatTag = WAVE_FORMAT_IEEE_FLOAT;
++    wfx->nChannels = (WORD)output.channels;
++    wfx->nSamplesPerSec = CELL_AUDIO_SAMPLE_RATE;
++    wfx->wBitsPerSample = 32;
++    wfx->nBlockAlign = (WORD)(output.channels * sizeof(float));
++    wfx->nAvgBytesPerSec = wfx->nSamplesPerSec * wfx->nBlockAlign;
++    if (output.channels > 2) {
++        wfx->wFormatTag = WAVE_FORMAT_EXTENSIBLE;
++        wfx->cbSize = 22;
++        format.Samples.wValidBitsPerSample = wfx->wBitsPerSample;
++        format.dwChannelMask = output.mask;
++        format.SubFormat = float_pcm;
++    }
++
++#ifndef AUDCLNT_STREAMFLAGS_AUTOCONVERTPCM
++#define AUDCLNT_STREAMFLAGS_AUTOCONVERTPCM      0x80000000
++#endif
++#ifndef AUDCLNT_STREAMFLAGS_SRC_DEFAULT_QUALITY
++#define AUDCLNT_STREAMFLAGS_SRC_DEFAULT_QUALITY 0x08000000
++#endif
++    const DWORD convert = AUDCLNT_STREAMFLAGS_AUTOCONVERTPCM | AUDCLNT_STREAMFLAGS_SRC_DEFAULT_QUALITY;
++    s_wasapi_event = CreateEventW(NULL, FALSE, FALSE, NULL);
++    if (s_wasapi_event) {
++        HRESULT hr = s_wasapi_client->lpVtbl->Initialize(s_wasapi_client, AUDCLNT_SHAREMODE_SHARED,
++            AUDCLNT_STREAMFLAGS_EVENTCALLBACK | convert, duration, 0, wfx, NULL);
++        if (SUCCEEDED(hr))
++            hr = s_wasapi_client->lpVtbl->SetEventHandle(s_wasapi_client, s_wasapi_event);
++        if (SUCCEEDED(hr))
++            return hr;
++
++        /* A failed Initialize can leave this client unusable for retries. */
++        hr = audio_wasapi_activate(device);
++        CloseHandle(s_wasapi_event);
++        s_wasapi_event = NULL;
++        if (FAILED(hr))
++            return hr;
++    }
++    return s_wasapi_client->lpVtbl->Initialize(s_wasapi_client, AUDCLNT_SHAREMODE_SHARED,
++        convert, duration, 0, wfx, NULL);
++}
++
++static void audio_backend_shutdown(void);
++
+ static int audio_backend_init(void)
+ {
+     HRESULT hr;
+@@ -321,80 +390,58 @@
+         return -1;
+     }
+
+-    hr = device->lpVtbl->Activate(device, &IID_IAudioClient, CLSCTX_ALL,
+-                                   NULL, (void**)&s_wasapi_client);
+-    device->lpVtbl->Release(device);
++    hr = audio_wasapi_activate(device);
+     if (FAILED(hr)) {
+         printf("[cellAudio] Failed to activate audio client: 0x%08lX\n", hr);
++        device->lpVtbl->Release(device);
+         return -1;
+     }
+
+-    WAVEFORMATEX wfx;
+-    wfx.wFormatTag      = WAVE_FORMAT_IEEE_FLOAT;
+-    wfx.nChannels       = 2;
+-    wfx.nSamplesPerSec  = CELL_AUDIO_SAMPLE_RATE;
+-    wfx.wBitsPerSample  = 32;
+-    wfx.nBlockAlign     = wfx.nChannels * (wfx.wBitsPerSample / 8);
+-    wfx.nAvgBytesPerSec = wfx.nSamplesPerSec * wfx.nBlockAlign;
+-    wfx.cbSize          = 0;
+-
+-    /* Event-driven. KZ2 patch 6024: 100 ms when the PS3 side runs on its own clock (the device then holds a
+-     * 40 ms cushion, audio_pace_target_for); upstream #514's 60 ms with the device-paced loop
+-     * (PS3_AUDIO_DEVICE_PACED=1). PS3_AUDIO_BUF_MS=10..500 overrides either. */
+-    REFERENCE_TIME buf_duration = audio_device_paced() ? 600000 : 1000000; /* 100 ns units */
+-    { const char* e = getenv("PS3_AUDIO_BUF_MS"); const int ms = e ? atoi(e) : 0;
+-      if (ms >= 10 && ms <= 500) buf_duration = (REFERENCE_TIME)ms * 10000; }
+-    s_wasapi_event = CreateEventW(NULL, FALSE, FALSE, NULL);
+-
+-    /* Shared mode only takes the device's own mix format unless the stream
+-     * asks the audio engine to convert: on a device not running 48 kHz stereo
+-     * float (a 44.1 kHz or 5.1 output) Initialize failed with
+-     * AUDCLNT_E_UNSUPPORTED_FORMAT and every title ran silent. */
+-#ifndef AUDCLNT_STREAMFLAGS_AUTOCONVERTPCM
+-#define AUDCLNT_STREAMFLAGS_AUTOCONVERTPCM      0x80000000
+-#endif
+-#ifndef AUDCLNT_STREAMFLAGS_SRC_DEFAULT_QUALITY
+-#define AUDCLNT_STREAMFLAGS_SRC_DEFAULT_QUALITY 0x08000000
+-#endif
+-    const DWORD convert = AUDCLNT_STREAMFLAGS_AUTOCONVERTPCM | AUDCLNT_STREAMFLAGS_SRC_DEFAULT_QUALITY;
+-    hr = s_wasapi_client->lpVtbl->Initialize(
+-        s_wasapi_client,
+-        AUDCLNT_SHAREMODE_SHARED,
+-        AUDCLNT_STREAMFLAGS_EVENTCALLBACK | convert,
+-        buf_duration, 0, &wfx, NULL);
+-
++    WAVEFORMATEX* endpoint = NULL;
++    unsigned endpoint_mask = 0, endpoint_channels = 0;
++    if (SUCCEEDED(s_wasapi_client->lpVtbl->GetMixFormat(s_wasapi_client, &endpoint)) && endpoint) {
++        endpoint_channels = endpoint->nChannels;
++        if (endpoint->wFormatTag == WAVE_FORMAT_EXTENSIBLE && endpoint->cbSize >= 22)
++            endpoint_mask = ((const WAVEFORMATEXTENSIBLE*)endpoint)->dwChannelMask;
++        CoTaskMemFree(endpoint);
++    }
++    AudioOutputFormat output = audio_output_format(s_preferred_channels, endpoint_channels, endpoint_mask);
++    if (s_preferred_channels > 2 && output.channels != s_preferred_channels)
++        printf("[cellAudio] requested %u channels, endpoint mask 0x%X cannot route them; using stereo\n",
++               s_preferred_channels, endpoint_mask);
++
++    /* KZ2 patch 6024: 100 ms when the PS3 runs on its own clock, or 60 ms when device-paced. */
++    REFERENCE_TIME duration = audio_device_paced() ? 600000 : 1000000;
++    const char* buffer_env = getenv("PS3_AUDIO_BUF_MS");
++    const int ms = buffer_env ? atoi(buffer_env) : 0;
++    if (ms >= 10 && ms <= 500) duration = (REFERENCE_TIME)ms * 10000;
++
++    hr = audio_wasapi_initialize(device, output, duration);
++    if (FAILED(hr) && output.channels != 2) {
++        printf("[cellAudio] WASAPI rejected %u channels (0x%08lX); retrying stereo\n", output.channels, hr);
++        output = audio_output_format(2, endpoint_channels, endpoint_mask);
++        hr = audio_wasapi_activate(device);
++        if (SUCCEEDED(hr))
++            hr = audio_wasapi_initialize(device, output, duration);
++    }
++    device->lpVtbl->Release(device);
++
++    if (SUCCEEDED(hr))
++        hr = s_wasapi_client->lpVtbl->GetBufferSize(s_wasapi_client, &s_wasapi_buf_frames);
++    if (SUCCEEDED(hr))
++        hr = s_wasapi_client->lpVtbl->GetService(
++            s_wasapi_client, &IID_IAudioRenderClient, (void**)&s_wasapi_render);
++    if (SUCCEEDED(hr))
++        hr = s_wasapi_client->lpVtbl->Start(s_wasapi_client);
+     if (FAILED(hr)) {
+-        /* Fallback: try without event callback */
+-        hr = s_wasapi_client->lpVtbl->Initialize(
+-            s_wasapi_client,
+-            AUDCLNT_SHAREMODE_SHARED,
+-            convert, buf_duration, 0, &wfx, NULL);
+-        if (FAILED(hr)) {
+-            printf("[cellAudio] WASAPI Initialize failed: 0x%08lX\n", hr);
+-            s_wasapi_client->lpVtbl->Release(s_wasapi_client);
+-            s_wasapi_client = NULL;
+-            CloseHandle(s_wasapi_event);
+-            s_wasapi_event = NULL;
+-            return -1;
+-        }
+-        CloseHandle(s_wasapi_event);
+-        s_wasapi_event = NULL;
+-    } else {
+-        s_wasapi_client->lpVtbl->SetEventHandle(s_wasapi_client, s_wasapi_event);
+-    }
+-
+-    s_wasapi_client->lpVtbl->GetBufferSize(s_wasapi_client, &s_wasapi_buf_frames);
+-
+-    hr = s_wasapi_client->lpVtbl->GetService(
+-        s_wasapi_client, &IID_IAudioRenderClient, (void**)&s_wasapi_render);
+-    if (FAILED(hr)) {
+-        printf("[cellAudio] Failed to get render client: 0x%08lX\n", hr);
+-        s_wasapi_client->lpVtbl->Release(s_wasapi_client);
+-        s_wasapi_client = NULL;
++        printf("[cellAudio] Failed to open WASAPI stream: 0x%08lX\n", hr);
++        audio_backend_shutdown();
+         return -1;
+     }
+
+-    s_wasapi_client->lpVtbl->Start(s_wasapi_client);
++    s_mix_channels = output.channels;
++    printf("[cellAudio] WASAPI output: %u channels, mask 0x%X (endpoint: %u channels, mask 0x%X)\n",
++           output.channels, output.mask, endpoint_channels, endpoint_mask);
+     return 0;
+ }
+
+@@ -415,9 +462,10 @@
+         CloseHandle(s_wasapi_event);
+         s_wasapi_event = NULL;
+     }
+-}
+-
+-static void audio_backend_submit(const float* stereo_samples, u32 num_samples)
++    s_wasapi_buf_frames = 0;
++}
++
++static void audio_backend_submit(const float* samples, u32 num_samples)
+ {
+     if (audio_fake_on()) {   /* KZ2 patch 6024 */
+         s_fake_fill += (int)num_samples;
+@@ -445,7 +493,7 @@
+          * path. For unattended runs. */
+         static int mute = -1;
+         if (mute < 0) mute = getenv("PS3_MUTE") ? 1 : 0;
+-        memcpy(buf, stereo_samples, num_samples * 2 * sizeof(float));
++        memcpy(buf, samples, num_samples * s_mix_channels * sizeof(float));
+         s_wasapi_render->lpVtbl->ReleaseBuffer(s_wasapi_render, num_samples,
+                                                mute ? AUDCLNT_BUFFERFLAGS_SILENT : 0);
+     }
+@@ -636,35 +684,54 @@
+             } } }
+
+         int has_sound = 0;   /* KZ2 patch 6024: dropout count */
+-        for (u32 s = 0; s < CELL_AUDIO_BLOCK_SAMPLES; s++) {
+-            float left, right;
+-            if (nch >= 2) {
+-                left  = ld_be_f32(&src[s * nch + 0]) * level;
+-                right = ld_be_f32(&src[s * nch + 1]) * level;
+-            } else {
+-                /* Mono: duplicate to both channels */
+-                left = right = ld_be_f32(&src[s]) * level;
++        if (s_mix_channels == 2) {
++            for (u32 s = 0; s < CELL_AUDIO_BLOCK_SAMPLES; s++) {
++                float left, right;
++                if (nch >= 2) {
++                    left  = ld_be_f32(&src[s * nch + 0]) * level;
++                    right = ld_be_f32(&src[s * nch + 1]) * level;
++                } else {
++                    /* Mono: duplicate to both channels */
++                    left = right = ld_be_f32(&src[s]) * level;
++                }
++
++                /* If 7.1, mix center and other channels into stereo */
++                if (nch == 8) {
++                    float center = ld_be_f32(&src[s * 8 + 2]) * level * 0.707f;
++                    float lfe    = ld_be_f32(&src[s * 8 + 3]) * level * 0.5f;
++                    float rl     = ld_be_f32(&src[s * 8 + 4]) * level * 0.5f;
++                    float rr     = ld_be_f32(&src[s * 8 + 5]) * level * 0.5f;
++                    float sl     = ld_be_f32(&src[s * 8 + 6]) * level * 0.3f;
++                    float sr     = ld_be_f32(&src[s * 8 + 7]) * level * 0.3f;
++                    left  += center + lfe + rl + sl;
++                    right += center + lfe + rr + sr;
++                }
++
++                if (kz3_diag) {   /* KZ3 patch 1050 */
++                    if (left != 0.0f || right != 0.0f) kz3_nz = 1;
++                    if (left >= 0.999f || left <= -0.999f || right >= 0.999f || right <= -0.999f) kz3_pclip++;
++                }
++                if (left != 0.0f || right != 0.0f) has_sound = 1;
++                s_mix_buffer[s * 2 + 0] += left;
++                s_mix_buffer[s * 2 + 1] += right;
+             }
+-
+-            /* If 7.1, mix center and other channels into stereo */
+-            if (nch == 8) {
+-                float center = ld_be_f32(&src[s * 8 + 2]) * level * 0.707f;
+-                float lfe    = ld_be_f32(&src[s * 8 + 3]) * level * 0.5f;
+-                float rl     = ld_be_f32(&src[s * 8 + 4]) * level * 0.5f;
+-                float rr     = ld_be_f32(&src[s * 8 + 5]) * level * 0.5f;
+-                float sl     = ld_be_f32(&src[s * 8 + 6]) * level * 0.3f;
+-                float sr     = ld_be_f32(&src[s * 8 + 7]) * level * 0.3f;
+-                left  += center + lfe + rl + sl;
+-                right += center + lfe + rr + sr;
++        } else {
++            for (u32 s = 0; s < CELL_AUDIO_BLOCK_SAMPLES; s++) {
++                float guest[8] = {0};
++                for (u32 ch = 0; ch < nch; ++ch)
++                    guest[ch] = ld_be_f32(&src[s * nch + ch]) * level;
++                if (nch == 1) guest[1] = guest[0];
++
++                float output[6];
++                audio_output_mix_frame(guest, s_mix_channels, output);
++                for (u32 ch = 0; ch < s_mix_channels; ++ch) {
++                    const float v = output[ch];
++                    if (v != 0.0f) has_sound = 1;
++                    if (kz3_diag && (v >= 0.999f || v <= -0.999f)) kz3_pclip++;
++                    s_mix_buffer[s * s_mix_channels + ch] += v;
++                }
+             }
+-
+-            if (kz3_diag) {   /* KZ3 patch 1050 */
+-                if (left != 0.0f || right != 0.0f) kz3_nz = 1;
+-                if (left >= 0.999f || left <= -0.999f || right >= 0.999f || right <= -0.999f) kz3_pclip++;
+-            }
+-            if (left != 0.0f || right != 0.0f) has_sound = 1;
+-            s_mix_buffer[s * 2 + 0] += left;
+-            s_mix_buffer[s * 2 + 1] += right;
++            if (kz3_diag) kz3_nz = has_sound;
+         }
+         if (audio_hole_track(&s_port_holes[p], has_sound) && s_port_holes[p].holes <= 32)   /* KZ2 patch 6024 */
+             fprintf(stderr, "[audio-dropout] port %d block %llu (%.3f s after PortStart)\n", p,
+@@ -733,7 +800,7 @@
+     }
+
+     /* Clip to [-1.0, 1.0] */
+-    for (u32 i = 0; i < CELL_AUDIO_BLOCK_SAMPLES * 2; i++) {
++    for (u32 i = 0; i < CELL_AUDIO_BLOCK_SAMPLES * s_mix_channels; i++) {
+         if (s_mix_buffer[i] > 1.0f) { s_mix_buffer[i] = 1.0f; s_kz3_mclip_int += kz3_diag; }
+         if (s_mix_buffer[i] < -1.0f) { s_mix_buffer[i] = -1.0f; s_kz3_mclip_int += kz3_diag; }
+     }
+@@ -776,6 +843,33 @@
+
+ #ifdef _WIN32
+ static unsigned long long g_audio_underruns;
++/* Existing stereo captures keep their PCM layout even when the device is multichannel. */
++static void audio_capture_stereo(FILE* file)
++{
++    if (s_mix_channels == 2) {
++        fwrite(s_mix_buffer, sizeof(float), CELL_AUDIO_BLOCK_SAMPLES * 2, file);
++        return;
++    }
++    float stereo[CELL_AUDIO_BLOCK_SAMPLES * 2];
++    for (u32 frame = 0; frame < CELL_AUDIO_BLOCK_SAMPLES; ++frame) {
++        const float* src = &s_mix_buffer[frame * s_mix_channels];
++        float pcm[8] = {src[0], src[1], 0.0f, src[2]};
++        if (s_mix_channels == 6) {
++            pcm[2] = src[2];
++            pcm[3] = src[3];
++            pcm[4] = src[4];
++            pcm[5] = src[5];
++        }
++        float mix[6];
++        audio_output_mix_frame(pcm, 2, mix);
++        for (u32 channel = 0; channel < 2; ++channel) {
++            const float sample = mix[channel];
++            stereo[frame * 2 + channel] = sample > 1.0f ? 1.0f : sample < -1.0f ? -1.0f : sample;
++        }
++    }
++    fwrite(stereo, sizeof(float), CELL_AUDIO_BLOCK_SAMPLES * 2, file);
++}
++
+ static unsigned __stdcall audio_mix_thread_func(void* arg)
+ {
+     (void)arg;
+@@ -870,7 +964,7 @@
+          * "is any port producing sound" is answerable (LBP Bink movie audio). */
+         { static int _ap = -1; if (_ap < 0) _ap = getenv("AUDIO_PEAK") ? 1 : 0;
+           if (_ap) { static unsigned _n = 0; float pk = 0.0f;
+-            for (u32 i = 0; i < CELL_AUDIO_BLOCK_SAMPLES * 2; i++) {
++            for (u32 i = 0; i < CELL_AUDIO_BLOCK_SAMPLES * s_mix_channels; i++) {
+                 float a = s_mix_buffer[i]; if (a < 0) a = -a; if (a > pk) pk = a; }
+             if ((++_n % 200) == 0 || (pk > 0.001f && _n < 40))
+                 fprintf(stderr, "[audio-peak] block#%u peak=%.4f\n", _n, pk); } }
+@@ -878,9 +972,8 @@
+          * (ffmpeg -f f32le -ar 48000 -ac 2 -i <file>). */
+         { static FILE* _wf = (FILE*)-1;
+           if (_wf == (FILE*)-1) { const char* e = getenv("AUDIO_WAV"); _wf = e ? fopen(e, "wb") : NULL; }
+-          if (_wf) fwrite(s_mix_buffer, sizeof(float), CELL_AUDIO_BLOCK_SAMPLES * 2, _wf); }
+-        /* KZ3 patch 1046: KZ3_AUDIO_WAV=<file>: the same final mix (after the +-1 clamp, what
+-         * audio_backend_submit hands the device) as a WAV (RIFF, format 3 = IEEE float32, 2 ch, 48 kHz; the
++          if (_wf) audio_capture_stereo(_wf); }
++        /* KZ3 patch 1046: KZ3_AUDIO_WAV=<file>: a stereo view of the final mix (after the +-1 clamp) as a WAV (RIFF, format 3 = IEEE float32, 2 ch, 48 kHz; the
+          * header sizes are fixed up every 10 s and at exit so a killed run still has a readable file). One
+          * "[audio-wav] start" line gives sample 0's host time (QPC microseconds, the clock of the mixer's pacing)
+          * and the wall clock; a "[audio-wav] t=" line every 10 s gives samples written vs expected from the
+@@ -903,7 +996,7 @@
+               } else if (e) fprintf(stderr, "[audio-wav] cannot open %s\n", e);
+           }
+           if (_kf) {
+-              fwrite(s_mix_buffer, sizeof(float), CELL_AUDIO_BLOCK_SAMPLES * 2, _kf);
++              audio_capture_stereo(_kf);
+               _kblocks++;
+               if (_kblocks % (10u * CELL_AUDIO_SAMPLE_RATE / CELL_AUDIO_BLOCK_SAMPLES) == 0) {
+                   unsigned long long samples = _kblocks * CELL_AUDIO_BLOCK_SAMPLES, bytes = samples * 8ULL;
+@@ -928,7 +1021,7 @@
+         { static int on = -1; if (on < 0) on = getenv("AUDIO_RATE") ? 1 : 0;
+           if (on) { static ULONGLONG t0; static unsigned n, z; static unsigned long long d0, u0;
+             ULONGLONG now = GetTickCount64(); if (!t0) t0 = now; n++;
+-            { int nz = 0; for (u32 i = 0; i < CELL_AUDIO_BLOCK_SAMPLES * 2; i++) if (s_mix_buffer[i] != 0.0f) { nz = 1; break; }
++            { int nz = 0; for (u32 i = 0; i < CELL_AUDIO_BLOCK_SAMPLES * s_mix_channels; i++) if (s_mix_buffer[i] != 0.0f) { nz = 1; break; }
+               if (!nz) z++; }
+             if (now - t0 >= 5000) {
+                 fprintf(stderr, "[audio-rate] %.1f blocks/s (real time 187.5), silent %.1f%%, dropped %.0f frames/s, underruns %llu, device buf %u%c",
+@@ -1037,6 +1130,7 @@
+
+     memset(s_ports, 0, sizeof(s_ports));
+     memset(s_notify_queues, 0, sizeof(s_notify_queues));
++    s_mix_channels = 2;
+     mutex_init(&s_audio_mutex);
+
+     if (audio_backend_init() < 0) {
+diff --git a/libs/audio/cellAudio.h b/libs/audio/cellAudio.h
+--- a/libs/audio/cellAudio.h
++++ b/libs/audio/cellAudio.h
+@@ -72,6 +72,10 @@
+ /* NID: 0x0B168F92 */
+ s32 cellAudioInit(void);
+
++/* Host speaker preference, set before cellAudioInit. 0 = auto, 2 = stereo,
++ * 3 = stereo + LFE, 6 = 5.1. Other ports retain the stereo default. */
++void cellAudioSetOutputMode(unsigned channels);
++
+ /* NID: 0xCA5AC370 */
+ s32 cellAudioQuit(void);
+
+diff --git a/libs/audio/audio_output.h b/libs/audio/audio_output.h
+new file mode 100644
+--- /dev/null
++++ b/libs/audio/audio_output.h
+@@ -0,0 +1,54 @@
++/*
++ * ps3recomp - host speaker layout and PCM routing for cellAudio.
++ */
++#ifndef PS3RECOMP_AUDIO_OUTPUT_H
++#define PS3RECOMP_AUDIO_OUTPUT_H
++
++enum {
++    AUDIO_MASK_STEREO = 0x003,
++    AUDIO_MASK_2_1 = 0x00b,
++    AUDIO_MASK_5_1_BACK = 0x03f,
++    AUDIO_MASK_5_1_SIDE = 0x60f
++};
++
++typedef struct {
++    unsigned channels;
++    unsigned mask;
++} AudioOutputFormat;
++
++static inline AudioOutputFormat audio_output_format(unsigned requested, unsigned endpoint_channels,
++                                                    unsigned endpoint_mask)
++{
++    AudioOutputFormat output = {2, AUDIO_MASK_STEREO};
++    if (requested == 0 || requested == 6) {
++        if (endpoint_channels >= 6 && (endpoint_mask & AUDIO_MASK_5_1_SIDE) == AUDIO_MASK_5_1_SIDE)
++            output = (AudioOutputFormat){6, AUDIO_MASK_5_1_SIDE};
++        else if (endpoint_channels >= 6 && (endpoint_mask & AUDIO_MASK_5_1_BACK) == AUDIO_MASK_5_1_BACK)
++            output = (AudioOutputFormat){6, AUDIO_MASK_5_1_BACK};
++    }
++    if ((requested == 3 || (requested == 0 && endpoint_channels == 3)) &&
++        endpoint_channels >= 3 && (endpoint_mask & AUDIO_MASK_2_1) == AUDIO_MASK_2_1)
++        output = (AudioOutputFormat){3, AUDIO_MASK_2_1};
++    return output;
++}
++
++/* cellAudio port order: L, R, C, LFE, surround pair 1, surround pair 2.
++ * The two surround pairs fold to the single pair in 5.1. A pair by itself
++ * stays at unity so 5.1 movie tracks keep their original surround levels. */
++static inline void audio_output_mix_frame(const float guest[8], unsigned channels, float output[6])
++{
++    if (channels == 6) {
++        for (unsigned i = 0; i < 4; ++i)
++            output[i] = guest[i];
++        output[4] = guest[4] + guest[6];
++        output[5] = guest[5] + guest[7];
++        return;
++    }
++    const float common = 0.707f * guest[2] + (channels == 2 ? 0.5f * guest[3] : 0.0f);
++    output[0] = guest[0] + (common + 0.5f * guest[4] + 0.3f * guest[6]);
++    output[1] = guest[1] + (common + 0.5f * guest[5] + 0.3f * guest[7]);
++    if (channels == 3)
++        output[2] = guest[3];
++}
++
++#endif
