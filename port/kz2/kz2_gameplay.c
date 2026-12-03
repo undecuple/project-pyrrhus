@@ -93,6 +93,9 @@ static int kz2_gp_mouse_key(kz2_gameplay_cfg* c, const char* k, const char* v)
     else if (ieq(k, "mouse_invert_y")) { x = kz2_gp_parse_bool(v); if (x < 0) return 1; c->mouse_invert = x; }
     else if (ieq(k, "mouse_sensitivity")) { f = kz2_gp_parse_pos(v); if (f < 0) return 1; c->mouse_sens = f; }
     else if (ieq(k, "mouse_zoom_sensitivity")) { f = kz2_gp_parse_pos(v); if (f < 0) return 1; c->mouse_zoom = f; }
+    else if (ieq(k, "mouse_hip_sensitivity")) { f = kz2_gp_parse_pos(v); if (f < 0) return 1; c->mouse_hip = f; }
+    else if (ieq(k, "mouse_ads_sensitivity")) { f = kz2_gp_parse_pos(v); if (f < 0) return 1; c->mouse_ads = f; }
+    else if (ieq(k, "mouse_foot_invert_y")) { x = kz2_gp_parse_bool(v); if (x < 0) return 1; c->mouse_foot_invert = x; }
     else if (ieq(k, "mouse_yaw")) { f = kz2_gp_parse_pos(v); if (f < 0) return 1; c->mouse_yaw = f; }
     return 0;
 }
@@ -129,7 +132,9 @@ static int kz2_gp_audio_key(kz2_gameplay_cfg* c, const char* k, const char* v)
 int kz2_gp_ini_parse(const char* text, kz2_gameplay_cfg* c)
 {
     c->aim_assist = KZ2_AIM_AUTO; c->crouch_toggle = 0; c->cover_toggle = 0;
-    c->mouse_look = 1; c->mouse_sens = KZ2_MOUSE_SENS_DEF; c->mouse_zoom = 1.0f; c->mouse_yaw = KZ2_MOUSE_YAW_DEF;
+    c->mouse_look = 1; c->mouse_sens = KZ2_MOUSE_SENS_DEF; c->mouse_zoom = 1.0f; c->mouse_ads = 0.0f; c->mouse_yaw = KZ2_MOUSE_YAW_DEF;
+    c->mouse_hip = 0.0f; c->mouse_foot_invert = -1;
+    c->mouse_sens_override = 0;
     c->mouse_invert = 0; c->motion = KZ2_MOTION_AUTO; c->dsu_port = 0; c->aim_strength = 1.0f;
     c->audio_stereo = -1;
     int bad = 0, in = 0;   /* in: 1 = [gameplay], 2 = [mouse], 3 = [audio] */
@@ -185,10 +190,24 @@ int kz2_gp_apply_mouse_env(kz2_gameplay_cfg* c, const char* look, const char* se
 {
     int bad = 0;
     if (look && *look) bad += kz2_gp_mouse_key(c, "mouse_look", look);
-    if (sens && *sens) bad += kz2_gp_mouse_key(c, "mouse_sensitivity", sens);
-    if (zoom && *zoom) bad += kz2_gp_mouse_key(c, "mouse_zoom_sensitivity", zoom);
+    if (sens && *sens) {
+        const int error = kz2_gp_mouse_key(c, "mouse_sensitivity", sens);
+        c->mouse_sens_override = !error;
+        bad += error;
+    }
+    if (zoom && *zoom) {
+        const float factor = kz2_gp_parse_pos(zoom);
+        if (factor > 0.0f) {
+            c->mouse_zoom = factor;
+            c->mouse_ads = 0.0f;
+        } else bad++;
+    }
     if (yaw && *yaw) bad += kz2_gp_mouse_key(c, "mouse_yaw", yaw);
-    if (invert && *invert) bad += kz2_gp_mouse_key(c, "mouse_invert_y", invert);
+    if (invert && *invert) {
+        const int error = kz2_gp_mouse_key(c, "mouse_invert_y", invert);
+        if (!error) c->mouse_foot_invert = -1;
+        bad += error;
+    }
     return bad;
 }
 
@@ -199,7 +218,9 @@ float kz2_mouse_rad_per_count(const kz2_gameplay_cfg* c)
 
 void kz2_mouse_angles(const kz2_gameplay_cfg* c, int dx, int dy, int zoomed, float* dyaw, float* dpitch)
 {
-    const float k = kz2_mouse_rad_per_count(c) * (zoomed ? c->mouse_zoom : 1.0f);
+    const float k = zoomed && c->mouse_ads > 0.0f ? c->mouse_ads * KZ2_MOUSE_ADS_SCALE *
+                              c->mouse_yaw * 0.017453292519943295f
+                           : kz2_mouse_rad_per_count(c) * (zoomed ? c->mouse_zoom : 1.0f);
     *dyaw = (float)dx * k;
     *dpitch = -(float)dy * k * (c->mouse_invert ? -1.0f : 1.0f);
 }

@@ -34,6 +34,7 @@
 
 /* The lifter's generated header, which declares ppu_context and the function
  * table. It comes first: everything below is written against that struct. */
+#include "kz2_mouse_settings.h"
 #include "ppu_recomp.h"
 
 /* The Win32 names -- Sleep, GetTickCount64, CreateThread, InterlockedIncrement,
@@ -1246,6 +1247,7 @@ int main(int argc, char** argv)
     ppu_fs_register();       /* cellFs over the game directory */
     lv2_init_syscalls();     /* the lv2 syscall table */
     kz2_hle_register();      /* imports the runtime leaves unresolved (hle_kz2.cpp) */
+    kz2_mouse_settings_install();
     kz2_menu_install();      /* EXIT TO DESKTOP, Keyboard page: ExitAll and the Lua bridge (kz2_menu_pages.cpp) */
     kz2_prompts_register();  /* prompt glyph sets and keycaps: keys and label fonts for patches 2091-2093 */
     cellSaveData_register_ctx_handlers();   /* 9-argument User*Auto{Load,Save} (patch 3001) */

@@ -19,7 +19,11 @@ typedef struct {
     /* [mouse] (ENHANCEMENT; model from Project Helghast's patch 2099, MIT): */
     int   mouse_look;   /* mouse_look 0/1 (default 1); KZ2_MOUSE_LOOK */
     float mouse_sens;   /* mouse_sensitivity, a factor on mouse_yaw (default 2.5); KZ2_MOUSE_SENS */
-    float mouse_zoom;   /* mouse_zoom_sensitivity, extra factor while zoomed (default 1.0); KZ2_MOUSE_ZOOM_SENS */
+    float mouse_zoom;   /* Legacy mouse_zoom_sensitivity multiplier; KZ2_MOUSE_ZOOM_SENS. */
+    float mouse_hip;    /* Independent on-foot gain, or 0 to use mouse_sensitivity. */
+    int   mouse_sens_override; /* A valid KZ2_MOUSE_SENS takes precedence. */
+    int   mouse_foot_invert; /* Optional on-foot inversion, or -1 to use mouse_invert. */
+    float mouse_ads;    /* mouse_ads_sensitivity, or 0 for the legacy multiplier. */
     float mouse_yaw;    /* mouse_yaw, degrees per count at sensitivity 1 (default 0.022, Quake/Source m_yaw); KZ2_MOUSE_YAW */
     int   mouse_invert; /* mouse_invert_y 0/1 (default 0); KZ2_MOUSE_INVERT */
     /* an earlier change (ENHANCEMENT): */
@@ -46,6 +50,10 @@ typedef struct {
 #define KZ2_DSU_PORT_DEFAULT 26760   /* the port DSU servers (DS4Windows, SteamDeckGyroDSU, ...) listen on by default */
 
 #define KZ2_MOUSE_SENS_DEF 2.5f
+#define KZ2_MOUSE_HIP_DEF  1.0f
+#define KZ2_MOUSE_HIP_SCALE 2.0f
+#define KZ2_MOUSE_ADS_DEF  1.0f
+#define KZ2_MOUSE_ADS_SCALE (0.60f * KZ2_MOUSE_HIP_SCALE)
 #define KZ2_MOUSE_YAW_DEF  0.022f
 
 /* "auto"/"on"/"off" (case-insensitive; also 1/0/true/false/yes/no for on/off) -> KZ2_AIM_*; NULL, "" or anything else -> -1. */

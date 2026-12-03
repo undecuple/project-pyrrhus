@@ -1343,6 +1343,7 @@ void func_003BCAA0(ppu_context* ctx) { kz2_edge_add(ctx, func_003BCAA0__lifted);
  *               pressed(11) @0x82290 (0x80D80); the cover finder @0xB1E78 (0xAD4F0) at lr 0x1764D0 (0x170C58) reports
  *               "found"; the cover function @0x1763B0 (0x170B38) resets and closes the frame (kz2_cover_end). */
 #include "kz2_gameplay.h"
+#include "kz2_mouse_settings.h"
 
 static int kz2_gp_log_on(void)
 {
@@ -1995,6 +1996,23 @@ static uint32_t kz2_ul_C;
 static double kz2_ul_dt;
 static int kz2_look_is_mouse(void) { return kz2_look.mouse; }
 
+#if defined(_WIN32) && defined(PPU_OVERRIDE_003D9640)
+// Read the native first-person FOV, before applying the user's display FOV.
+static thread_local double kz2_mouse_narrow_fov_at;
+static thread_local bool kz2_mouse_narrow_fov;
+#endif
+
+static bool kz2_mouse_is_aimed(uint32_t controller, double now)
+{
+    if ((vm_read32(controller + 0x13C) >> 6) & 1) return true;
+#if defined(_WIN32) && defined(PPU_OVERRIDE_003D9640)
+    return kz2_mouse_narrow_fov && now - kz2_mouse_narrow_fov_at <= 0.18;
+#else
+    (void)now;
+    return false;
+#endif
+}
+
 static int kz2_mouse_env_on(const char* n)
 {
     const char* e = getenv(n);
@@ -2025,7 +2043,9 @@ static void kz2_mouse_pre(ppu_context* ctx)
     static PadMouseEv s_ev[PAD_MOUSE_SCRIPT_MAX];
     static double s_t0, s_dump_at = -1.0, s_last_line;
     static unsigned long long s_updates, s_moves;
-    const kz2_gameplay_cfg* c = kz2_gameplay_get();
+    kz2_gameplay_cfg settings;
+    kz2_mouse_settings_snapshot(&settings);
+    const kz2_gameplay_cfg* c = &settings;
     const double now = std::chrono::duration<double>(std::chrono::steady_clock::now().time_since_epoch()).count();
     if (!s_init) {
         s_init = 1;
@@ -2125,7 +2145,7 @@ static void kz2_mouse_pre(ppu_context* ctx)
     if (!moved) return;
     if (vm_read32(E + 0x6B0)) return;   /* scripted look-at owns the view: the counts are dropped */
     const uint32_t res = vm_read32(E + 0xC4);
-    const int zoomed = (vm_read32(C + 0x13C) >> 6) & 1;
+    const bool zoomed = kz2_mouse_is_aimed(C, now);
     float dyaw, dpitch;
     kz2_mouse_angles(c, dx, dy, zoomed, &dyaw, &dpitch);
     const float turn = res ? kz2_gp_f32(res + 0x2A8) : 0.0f;
@@ -2563,6 +2583,15 @@ extern "C" void kz2_fov_set(double deg)
 {
     const uint32_t lr = (uint32_t)ctx->lr, F = (uint32_t)ctx->gpr[3];
     const double fov0 = ctx->fpr[3], near0 = ctx->fpr[1];
+#if defined(_WIN32) && defined(PPU_OVERRIDE_003D9640)
+    if (kz2_mouse_settings_enabled() && lr == 0x0066F638u &&
+        fabs(near0 - 0.25) < 1e-4 && fov0 > 1.0 && fov0 < 170.0) {
+        kz2_mouse_narrow_fov = fov0 < 44.5;
+        if (kz2_mouse_narrow_fov)
+            kz2_mouse_narrow_fov_at =
+                std::chrono::duration<double>(std::chrono::steady_clock::now().time_since_epoch()).count();
+    }
+#endif
     const double k = s_fov_k;
     if (lr == 0x0066F638u && k != 1.0 && fov0 > 1.0 && fov0 < 170.0) {
         if (fabs(near0 - 0.25) < 1e-4) {

@@ -318,6 +318,7 @@ add_executable(${PROJECT_NAME}
     guest_fiber.c       # host coroutines for the PPU job-fiber scheduler (from Project Helghast port/spu)
     kz2_cpu_check.c     # KZ2_SPU_FMA: refuses to start without AVX/FMA3/OS AVX state, with a message
     kz2_pad_layout.c    # KZ2_PAD_LAYOUT=original|modern: Modern pad preset through the profile map
+    kz2_mouse_settings.cpp  # opt-in mouse calibration and gameplay.ini persistence
     kz2_gameplay.c      # aim_assist / crouch_toggle / cover_toggle settings and latch logic
     kz2_prompts.cpp     # prompt glyph source for patches 2091-2093: keys, label fonts
     kz2_port_settings.cpp  # the Display page's port rows (fov, upscale, sharpness) and display.ini

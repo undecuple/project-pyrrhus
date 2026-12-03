@@ -47,6 +47,12 @@ struct Row {
     const char* key;
 };
 
+// Both in-game sensitivity controls use this range and the provider parses the same grid.
+static constexpr Row mouse_sensitivity_slider = {
+    nullptr, nullptr, nullptr, RANGE, 0.10, 4.50, 0.05, 2.00, 2,
+    nullptr, nullptr, 0, "gameplay.ini", "mouse", nullptr
+};
+
 static const char* const UPSCALE_INI[2] = { "off", "fsr1" };
 static const char* const UPSCALE_SHOWN[2] = { "OFF", "FSR 1" };
 static const char* const VSYNC_INI[2] = { "off", "on" };
@@ -436,7 +442,10 @@ end
         if (r.slider) {
             body += " /> <_r name=\"slider" + std::string(r.tag) +
                     "\" c=\"_SliderMedium\" p=\"390,,280,\" a=\"true\" d=\"LEFT_BUTTON\" i=\"RIGHT_BUTTON\" m=\"" +
-                    "0.5\" s=\"0.5\" u=\"1.0\" x=\"5.0\" />";
+                    num(mouse_sensitivity_slider.min, mouse_sensitivity_slider.decimals) + "\" s=\"" +
+                    num(mouse_sensitivity_slider.step, mouse_sensitivity_slider.decimals) + "\" u=\"" +
+                    num(mouse_sensitivity_slider.def, mouse_sensitivity_slider.decimals) + "\" x=\"" +
+                    num(mouse_sensitivity_slider.max, mouse_sensitivity_slider.decimals) + "\" />";
         } else body += " h=\"static://script.mousescript.MouseCycle()\" />";
         body += " <_t name=\"text" + std::string(r.tag) +
                 "Value\" c=\"_Medium\" p=\"700,,175,\" a=\"true\" /> <_i: name=\"!\" g=\"" + group + "\" /> ";
@@ -444,7 +453,7 @@ end
         const std::string id = r.id, tag = r.tag, value = "value" + tag;
         script += "    local " + value + " = Mouse(\"get " + id + "\")\n";
         if (r.slider) {
-            script += "    " + slider + ":SetCurrentValue(tonumber(" + value + ") or 1)\n";
+            script += "    " + slider + ":SetCurrentValue(tonumber(" + value + ") or " + num(mouse_sensitivity_slider.def, mouse_sensitivity_slider.decimals) + ")\n";
             script += "    gBrowser:GetTagByName(\"text" + tag + "Value\"):SetValue(" + value + ")\n";
             const std::string callback = "Change" + tag;
             on_change += "    " + slider + ":SetOnChange(\"mousescript." + callback + "\")\n";
