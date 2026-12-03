@@ -255,7 +255,8 @@ inline size_t debug_row_at(const std::string& t, size_t i)
 /* ---------------------------------------------------------------- jsp_overlay.exit_page */
 inline std::string exit_page(const std::string& text, const std::string& kind, const std::string& label = LABEL,
                              const std::string& message = MSG, const std::string& ok = "\"OK\"",
-                             const std::string& cancel = "\"CANCEL\"", const std::string& desc = DESC)
+                             const std::string& cancel = "\"CANCEL\"", const std::string& desc = DESC,
+                             bool hide_campaign_debug = false)
 {
     std::string t = text;
     const std::string entry = "{ title = " + lua(label) + ", description = " + lua(desc) + ", links = nil }";
@@ -298,7 +299,7 @@ inline std::string exit_page(const std::string& text, const std::string& kind, c
         const size_t e = ms[0].end;
         t = t.substr(0, e) + " " + item("itemExitDesktop", y, g, "mainmenuscript.ExitToDesktop()", label) + renumber(t.substr(e), g, 1);
         auto m = once_nl(t, "function OnEnterPage()", "gModule:CheckCampaignTrophyUnlocks()", "mainmenu OnEnterPage");
-        t = t.substr(0, m.second) + "\r\ngMenu[7] = " + entry + t.substr(m.second);
+        t.insert(m.second, "\r\ngMenu[7] = " + entry);
         m = once_nl(t, "function OnPopupClose(id, value)", "", "mainmenu OnPopupClose");
         t = t.substr(0, m.second) + "if (id == \"exitdesktop\" and value == \"ok\") then\r\ngModule:ExitAll(\"" + URL +
             "\")\r\nreturn\r\nend\r\n" + t.substr(m.second);
@@ -378,7 +379,8 @@ inline std::string exit_page(const std::string& text, const std::string& kind, c
         }
         if (hits.size() != 1) throw Anchor("pause OnEnterPage: " + std::to_string(hits.size()) + " matches (need exactly 1)");
         t = t.substr(0, hits[0].first) + "function OnEnterPage()\r\ngMenu[" + std::to_string(base) + "] = " + entry +
-            "\r\nif( gBrowser:IsRtDbg() ) then" + t.substr(hits[0].second);
+            (hide_campaign_debug && kind == "sp" ? "\r\nif( false ) then" : "\r\nif( gBrowser:IsRtDbg() ) then") +
+            t.substr(hits[0].second);
     }
     auto m = once_nl(t, "function OnPopupClose(id, value)", "", "pause OnPopupClose");
     t = t.substr(0, m.second) + "if (id == \"exitdesktop\" and value == \"ok\") then\r\ngModule:ExitAll(\"" + URL +

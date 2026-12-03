@@ -41,13 +41,20 @@
 #include <stdlib.h>
 #include <string.h>
 
+#include <atomic>
 #include <map>
 #include <mutex>
 #include <string>
 #include <vector>
 
+#ifdef _WIN32
+#include <windows.h>
+#endif
+
 #include "ppu_recomp.h"
 #include "kz2_menu_text.h"
+#include "kz2_input_menu.h"
+#include "kz2_menu_connections.h"
 #include "kz2_port_rows.h"   /* the Display page's port rows */
 #include "kz2_version_line.h"
 #include "ps3emu/split_file.h"   /* patch 6034: data_ps3.psarc or its FAT32 parts .66600, .66601, ... */
@@ -71,7 +78,12 @@ int  pad_kb_sibling_path(const wchar_t* name, wchar_t* out, size_t n);          
 #endif
 }
 
+#ifdef _WIN32
+extern "C" int (*g_pad_keyboard_menu_hook)(void);
+#endif
+
 namespace {
+std::atomic<uint32_t> g_input_svo;
 
 std::mutex g_mu;
 int g_on = -1;
@@ -372,19 +384,36 @@ uint32_t edit_page(const std::string& path, const std::string& page, const char*
         return 0;
     }
     std::string t = text, fail;
+    const char* const input_setting = getenv("KZ2_KEYBOARD_EDITOR");
+    const bool native_input = g_bridge && input_setting && !strcmp(input_setting, "1");
+    const kz2mt::MenuLanguage language(code);
     int rows = 0;
     try {
         std::string m, ok = "\"OK\"", cancel = "\"CANCEL\"", sp, w2;
         if (!kz2mt::popup_strings(text, &m, &ok, &cancel) && page_text(code, "campaign/options.jsp", &sp, &w2))
             kz2mt::popup_strings(sp, &m, &ok, &cancel);
-        t = kz2mt::exit_page(t, kind, kz2mt::LABEL, kz2mt::MSG, ok, cancel);
+        t = native_input ? kz2mt::exit_page(t, kind,
+                               kz2mt::tr(language, kz2mt::LABEL, "SALIR AL ESCRITORIO"),
+                               kz2mt::tr(language, kz2mt::MSG, "¿Salir del juego y volver al escritorio?"), ok, cancel,
+                               kz2mt::tr(language, kz2mt::DESC, "Cierra el juego y vuelve al escritorio"), true)
+                         : kz2mt::exit_page(t, kind, kz2mt::LABEL, kz2mt::MSG, ok, cancel);
         rows++;
     } catch (const kz2mt::Anchor& e) { fail += std::string(" exit row: ") + e.what() + ";"; }
-    try { t = kz2mt::patch_options(t); rows++; } catch (const kz2mt::Anchor& e) { fail += std::string(" keyboard row: ") + e.what() + ";"; }
+
     bool prow = false;
     if (g_bridge) {   /* FIELD OF VIEW, UPSCALING, SHARPNESS on the DISPLAY list (kz2_port_rows.h) */
         try { t = kz2rows::display_rows(t, code); prow = true; } catch (const kz2mt::Anchor& e) { fail += std::string(" port rows: ") + e.what() + ";"; }
     } else fail += " port rows: no SetTimeZone/GetTimeZone bridge;";
+    if (g_bridge && kz2menu::connected(kz2menu::Settings::Audio)) {
+        try { t = kz2rows::audio_row(t, language); }
+        catch (const kz2mt::Anchor& e) { fail += std::string(" audio row: ") + e.what() + ";"; }
+    }
+    try {
+        const bool show_mouse = native_input && kz2menu::connected(kz2menu::Settings::Mouse);
+        const auto mouse = show_mouse ? kz2rows::mouse_panel(language) : std::string();
+        t = native_input ? kz2mt::patch_native_input_options(t, language, kind, mouse) : kz2mt::patch_options(t);
+        rows++;
+    } catch (const kz2mt::Anchor& e) { fail += std::string(" keyboard row: ") + e.what() + ";"; }
     bool vline = false;
     if (!strcmp(kind, "main") && !g_version_line.empty()) {
         const std::string v = kz2_vl_page(t, g_version_line);
@@ -454,7 +483,8 @@ void kz2_kb_set(ppu_context* ctx)
     if (ea >= 0x10000u && ea < 0xF0000000u && !memcmp(vm_base + ea, "pc:", 3)) {   /* the Display page's port rows */
         const std::string cmd = guest_string(ea + 3, 127);
         std::lock_guard<std::mutex> lk(g_mu);
-        kz2_port_settings_cmd(cmd.c_str(), s_kb_reply, sizeof s_kb_reply);
+        if (!kz2menu::dispatch(cmd.c_str(), s_kb_reply, sizeof s_kb_reply))
+            kz2_port_settings_cmd(cmd.c_str(), s_kb_reply, sizeof s_kb_reply);
         s_kb_pending = 1;
         static int n = 0;
         if (n++ < 40 || (cmd.compare(0, 3, "get") && cmd.compare(0, 4, "show")))
@@ -552,6 +582,40 @@ extern "C" int kz2_menu_fetch(ppu_context* ctx)
     return 1;
 }
 
+/* The 1.29 Game::ShowPage walks this module list and skips modules whose byte +0x19 is set.
+ * SVOModule::Update gives us the current front-end instance. Its lifetime in the list also
+ * covers the pause menu. Looking up the instance avoids a timeout when a frame takes longer. */
+extern "C" void kz2_menu_input_note(uint32_t svo)
+{
+    g_input_svo.store(svo, std::memory_order_relaxed);
+}
+
+#ifdef _WIN32
+static bool committed_guest_span(uint32_t addr, size_t len)
+{
+    if (addr < 0x10000u || addr >= 0xF0000000u) return false;
+    const uint8_t* begin = vm_base + addr;
+    MEMORY_BASIC_INFORMATION region{};
+    if (!VirtualQuery(begin, &region, sizeof region) || region.State != MEM_COMMIT ||
+        (region.Protect & (PAGE_NOACCESS | PAGE_GUARD))) return false;
+    return len <= region.RegionSize - (size_t)(begin - static_cast<const uint8_t*>(region.BaseAddress));
+}
+
+static int kz2_menu_input_active()
+{
+    constexpr uint32_t game = 0x011B0540;
+    const uint32_t svo = g_input_svo.load(std::memory_order_relaxed);
+    if (!svo) return 0;
+    const uint32_t count = vm_read32(game + 0x230);
+    const uint32_t list = vm_read32(game + 0x234);
+    if (!count || count > 256 || !committed_guest_span(list, count * sizeof(uint32_t))) return 0;
+    for (uint32_t i = 0; i < count; ++i)
+        if (vm_read32(list + i * sizeof(uint32_t)) == svo)
+            return committed_guest_span(svo, 0x2D) && !vm_read8(svo + 0x19) && vm_read8(svo + 0x2C);
+    return 0;
+}
+#endif
+
 /* After ppu_recomp_register (the lifted table) and before the guest runs. */
 extern "C" void kz2_menu_install(void)
 {
@@ -570,6 +634,10 @@ extern "C" void kz2_menu_install(void)
     s_get_orig = kb_ok ? lifted_fn(get_ea) : nullptr;
     if (s_exit_orig) ppu_register_function(exit_ea, kz2_exit_all);
     if (s_set_orig && s_get_orig) { ppu_register_function(set_ea, kz2_kb_set); ppu_register_function(get_ea, kz2_kb_get); g_bridge = true; }
+#ifdef _WIN32
+    const char* const input_setting = getenv("KZ2_KEYBOARD_EDITOR");
+    if (g_bridge && input_setting && !strcmp(input_setting, "1")) g_pad_keyboard_menu_hook = kz2_menu_input_active;
+#endif
     fprintf(stderr, "[kz2-menu] on: pages served by the file fetch 0x0049EA38; ExitAll 0x%08X %s; Keyboard page bridge "
                     "SetTimeZone 0x%08X / GetTimeZone 0x%08X %s; guest buffers 0x%08X..0x%08X\n",
             exit_ea, s_exit_orig ? "hooked" : "NOT hooked (unknown EBOOT)", set_ea, get_ea,

@@ -1,0 +1,410 @@
+diff --git a/libs/input/pad_keybinds.h b/libs/input/pad_keybinds.h
+--- a/libs/input/pad_keybinds.h
++++ b/libs/input/pad_keybinds.h
+@@ -42,10 +42,10 @@
+
+ /* The order is the file's order. `what` is the Standard preset's main use (the RE notes 5.3). */
+ static const PadKbInput pad_kb_inputs[] = {
+-    { "up",       PKB_UP,       -1, "d-pad up (zoom mode)" },
+-    { "down",     PKB_DOWN,     -1, "d-pad down" },
+-    { "left",     PKB_LEFT,     -1, "d-pad left" },
+-    { "right",    PKB_RIGHT,    -1, "d-pad right" },
++    { "up",       PKB_UP,       -1, "objective marker / scope zoom" },
++    { "down",     PKB_DOWN,     -1, "select grenade" },
++    { "left",     PKB_LEFT,     -1, "select lightning grenade" },
++    { "right",    PKB_RIGHT,    -1, "select combat knife" },
+     { "cross",    PKB_CROSS,    -1, "jump, vault; menu accept" },
+     { "circle",   PKB_CIRCLE,   -1, "use; menu back" },
+     { "square",   PKB_SQUARE,   -1, "reload, pick up weapon" },
+@@ -74,6 +74,7 @@
+ #define PKB_N_INPUTS ((int)(sizeof pad_kb_inputs / sizeof pad_kb_inputs[0]))
+
+ typedef struct { const char* name; unsigned char vk; } PadKbKey;
++enum { PKB_WHEEL_UP = 0x0E, PKB_WHEEL_DOWN = 0x0F };
+
+ /* Windows virtual-key codes. Mouse1-5 = left, right, middle, X1, X2 (GetAsyncKeyState reads them too). */
+ static const PadKbKey pad_kb_keys[] = {
+@@ -358,6 +359,72 @@
+     return st;
+ }
+
++/* Fixed menu keys also supply the labels shown on screen. Movement bindings
++ * are alternate menu inputs only, so the displayed buttons never change. */
++static const struct { unsigned char vk; unsigned short button; } pad_kb_menu_keys[] = {
++    { 0x26, PKB_UP }, { 0x28, PKB_DOWN }, { 0x25, PKB_LEFT }, { 0x27, PKB_RIGHT },
++    { 0x0D, PKB_CROSS }, { 0x1B, PKB_CIRCLE }, { 0x08, PKB_CIRCLE },
++    { PKB_WHEEL_UP, PKB_UP }, { PKB_WHEEL_DOWN, PKB_DOWN },
++};
++#define PKB_MENU_KEY_COUNT (sizeof pad_kb_menu_keys / sizeof pad_kb_menu_keys[0])
++
++typedef struct { unsigned char held[256], blocked[256]; int menu; } PadKbMenuLatch;
++typedef struct {
++    PadKbDown down;
++    void* ctx;
++    const unsigned char* blocked;
++    const unsigned short* menu_buttons;
++} PadKbMenuFilter;
++
++static inline int pad_kb_menu_key_for_button(unsigned button, int slot)
++{
++    for (size_t i = 0; i < PKB_MENU_KEY_COUNT; ++i)
++        if (pad_kb_menu_keys[i].button == button && slot-- == 0) return pad_kb_menu_keys[i].vk;
++    return 0;
++}
++
++static int pad_kb_menu_filtered_down(void* ctx, int vk)
++{
++    const PadKbMenuFilter* f = (const PadKbMenuFilter*)ctx;
++    if (f->blocked[vk] || (f->menu_buttons && f->menu_buttons[vk])) return 0;
++    return f->down(f->ctx, vk);
++}
++
++static inline PadKbState pad_kb_eval_mode(const PadKeybinds* kb, PadKbDown down, void* ctx,
++                                                  PadKbMenuLatch* latch, int menu)
++{
++    unsigned short buttons[256] = {0};
++    for (size_t i = 0; i < PKB_MENU_KEY_COUNT; ++i)
++        buttons[pad_kb_menu_keys[i].vk] = pad_kb_menu_keys[i].button;
++
++    static const unsigned short movement[] = { PKB_UP, PKB_DOWN, PKB_LEFT, PKB_RIGHT };
++    for (int i = 0; i < PKB_N_INPUTS; ++i) {
++        const int dir = pad_kb_inputs[i].dir;
++        if (dir < PKB_LS_UP || dir > PKB_LS_RIGHT) continue;
++        for (int slot = 0; slot < PKB_SLOTS; ++slot) {
++            const unsigned char vk = kb->key[i][slot];
++            if (vk && !buttons[vk]) buttons[vk] = movement[dir - PKB_LS_UP];
++        }
++    }
++
++    unsigned short navigation = 0;
++    for (unsigned vk = 1; vk < 256; ++vk) {
++        /* Keep held keys blocked by keycode through a menu transition, even
++         * if the bindings were edited while that key was down. */
++        const int blocked = latch->blocked[vk] || (latch->menu != menu && latch->held[vk]);
++        const int held = (buttons[vk] || blocked) && down(ctx, vk);
++        latch->held[vk] = (unsigned char)(held && buttons[vk]);
++        latch->blocked[vk] = (unsigned char)(held && blocked);
++        if (menu && held && !blocked) navigation |= buttons[vk];
++    }
++    latch->menu = menu;
++
++    PadKbMenuFilter filter = { down, ctx, latch->blocked, menu ? buttons : NULL };
++    PadKbState state = pad_kb_eval(kb, pad_kb_menu_filtered_down, &filter);
++    state.buttons |= navigation;
++    return state;
++}
++
+ /* KZ2 patch 4020: which bound keys went down this poll, for the prompt-device switch (KZ2 4016 took the edge from
+  * the held state of the previous poll). While the window is not in front (or the bindings page captures keys) the
+  * keys read as up; the first poll back in front takes the keys held at that moment as the baseline instead of as
+@@ -526,7 +593,7 @@
+ /* KZ2 patch 2122: the rows in the KZ2 page's order, which is pad_kb_inputs' (the keybinds.ini order: 16 buttons, then
+  * the 8 stick directions; port/kz2/kz2_menu_text.h KB_INPUTS, tools/re/kbpage.py). KZ3's order (sticks first, the
+  * KZ3 GUM's) made the KZ2 page show and capture the wrong input: its row 0 "D-PAD UP" answered "key 0 0" with
+- * ls_up's W, and a capture there rebound Move forward (a test run). */
++ * ls_up's W, and a capture there rebound Move forward (run kz2-r47-m6). */
+ static const PadKbRow pad_kb_rows[] = {
+     { "up", "Up", "Up" },                 { "down", "Down", "Down" },
+     { "left", "Left", "Left" },           { "right", "Right", "Right" },
+@@ -548,18 +615,18 @@
+ #define PKB_CAPTURE_MS 10000ull /* a capture with no key for this long ends by itself */
+
+ enum { PKB_UI_IDLE, PKB_UI_RELEASE, PKB_UI_WAIT };                    /* PadKbUi.phase */
+-enum { PKB_R_NONE, PKB_R_BOUND, PKB_R_CANCEL, PKB_R_CLEARED, PKB_R_TIMEOUT };  /* PadKbUi.result */
++enum { PKB_R_NONE, PKB_R_BOUND, PKB_R_CANCEL, PKB_R_CLEARED, PKB_R_TIMEOUT, PKB_R_TAKEN };  /* PadKbUi.result */
+
+ typedef struct {
+     int phase;                  /* PKB_UI_*: RELEASE = waiting until every key is up (the key that opened it) */
+     int row, slot;              /* what is being captured */
+     unsigned long long t0;      /* capture start, ms */
+     unsigned long long t_wait;  /* when the RELEASE phase ended, ms */
+-    int result, vk;             /* how the last capture ended, and its key */
++    int result, vk;             /* how the last operation ended, and its key */
++    int taken_input;            /* input that already owns a rejected key */
+     unsigned gen, seen_gen;     /* gen counts binding changes; "poll" reports one once */
+     int suppress;               /* after a capture: keys stay away from the game until all are up */
+-    int sel, sel_slot;          /* the page's selected cell + 1 ("sel R S"; 0 = page closed, so a zeroed
+-                                 * PadKbUi has none): Delete clears it */
++    int sel, sel_slot;          /* selected row + 1 ("sel R S"; 0 means no selected binding) */
+ } PadKbUi;
+
+ static int pad_kb_row_input(int row)
+@@ -584,16 +651,35 @@
+     kb->key[input][slot] = (unsigned char)vk;
+ }
+
++/* Check both slots in every other action, including the two tilt actions only available in the INI. */
++static int pad_kb_ui_bind(PadKbUi* u, PadKeybinds* kb, int input, int slot, int vk)
++{
++    u->vk = vk;
++    if (vk) {
++        for (int i = 0; i < PKB_N_INPUTS; ++i) {
++            if (i != input &&
++                (kb->key[i][0] == vk || kb->key[i][1] == vk)) {
++                u->taken_input = i;
++                u->result = PKB_R_TAKEN;
++                u->gen++;
++                return 0;
++            }
++        }
++    }
++    const int changed = kb->key[input][slot] != vk || (vk && kb->key[input][!slot] == vk);
++    pad_kb_assign(kb, input, slot, vk);
++    u->result = vk ? PKB_R_BOUND : PKB_R_CLEARED;
++    u->gen++;
++    return changed;
++}
++
+ /* End the capture with key vk (PKB_VK_CANCEL / PKB_VK_CLEAR are the special keys). 1 = bindings changed. */
+ static int pad_kb_ui_key(PadKbUi* u, PadKeybinds* kb, int vk)
+ {
+     int in = pad_kb_row_input(u->row);
+     u->phase = PKB_UI_IDLE; u->suppress = 1; u->vk = vk;
+-    if (vk == PKB_VK_CANCEL || in < 0) { u->result = PKB_R_CANCEL; return 0; }
+-    if (vk == PKB_VK_CLEAR) { pad_kb_assign(kb, in, u->slot, 0); u->result = PKB_R_CLEARED; }
+-    else { pad_kb_assign(kb, in, u->slot, vk); u->result = PKB_R_BOUND; }
+-    u->gen++;
+-    return 1;
++    if (vk == PKB_VK_CANCEL || in < 0) { u->result = PKB_R_CANCEL; u->gen++; return 0; }
++    return pad_kb_ui_bind(u, kb, in, u->slot, vk == PKB_VK_CLEAR ? 0 : vk);
+ }
+
+ /* Once per pad poll. down() is the real key state (zero when the window has no focus). 1 = bindings changed (save).
+@@ -605,20 +691,24 @@
+         if (down(ctx, pad_kb_keys[i].vk)) { first = pad_kb_keys[i].vk; break; }
+     if (u->phase == PKB_UI_IDLE) {
+         if (u->suppress && !first) u->suppress = 0;
+-        /* Delete on the page (no capture running) clears the selected cell. sel is set only while the
+-         * page is open (the page sends "sel R S" from its timer; "sel -1 -1" and "cancel" end it). suppress = one clear per press. */
+-        if (!u->suppress && u->sel > 0 && down(ctx, PKB_VK_CLEAR)) {
+-            int in = pad_kb_row_input(u->sel - 1);
+-            u->suppress = 1;
+-            if (in >= 0 && kb->key[in][u->sel_slot]) {
+-                pad_kb_assign(kb, in, u->sel_slot, 0); u->result = PKB_R_CLEARED; u->gen++;
+-                return 1;
+-            }
++        if (u->suppress || u->sel <= 0 || !down(ctx, 0x0D)) return 0;
++        const int clear = down(ctx, 0xA0) || down(ctx, 0xA1);
++        if (!clear && !down(ctx, 0xA2) && !down(ctx, 0xA3)) return 0;
++        const int in = pad_kb_row_input(u->sel - 1);
++        if (in < 0) return 0;
++        int vk = 0;
++        if (!clear) {
++            PadKeybinds defaults;
++            pad_kb_defaults(&defaults);
++            vk = defaults.key[in][u->sel_slot];
+         }
+-        return 0;
+-    }
+-    if (now - u->t0 > PKB_CAPTURE_MS) { u->phase = PKB_UI_IDLE; u->suppress = 1; u->result = PKB_R_TIMEOUT; return 0; }
++        u->suppress = 1;   /* consume Intro and the modifier until all keys are up */
++        return pad_kb_ui_bind(u, kb, in, u->sel_slot, vk);
++    }
++    if (now - u->t0 > PKB_CAPTURE_MS) { u->phase = PKB_UI_IDLE; u->suppress = 1; u->result = PKB_R_TIMEOUT; u->gen++; return 0; }
+     if (u->phase == PKB_UI_RELEASE) { if (!first) { u->phase = PKB_UI_WAIT; u->t_wait = now; } return 0; }
++    if (down(ctx, PKB_VK_CANCEL)) return pad_kb_ui_key(u, kb, PKB_VK_CANCEL);
++    if (down(ctx, PKB_VK_CLEAR)) return pad_kb_ui_key(u, kb, PKB_VK_CLEAR);
+     return first ? pad_kb_ui_key(u, kb, first) : 0;
+ }
+
+@@ -630,7 +720,7 @@
+ {
+     static const struct { unsigned char vk; const char* s; } t[] = {
+         { 0x01, "Mouse 1" }, { 0x02, "Mouse 2" }, { 0x04, "Mouse 3" }, { 0x05, "Mouse 4" }, { 0x06, "Mouse 5" },
+-        { 0x0E, "Wheel Up" }, { 0x0F, "Wheel Dn" },   /* KZ2 patch 6110 */
++        { PKB_WHEEL_UP, "Wheel Up" }, { PKB_WHEEL_DOWN, "Wheel Down" },
+         { 0x08, "Backspace" }, { 0x0D, "Enter" }, { 0x14, "Caps Lock" }, { 0x1B, "Esc" }, { 0x21, "Page Up" },
+         { 0x22, "Page Down" }, { 0x2D, "Insert" }, { 0x2E, "Delete" },
+         { 0x60, "Num 0" }, { 0x61, "Num 1" }, { 0x62, "Num 2" }, { 0x63, "Num 3" }, { 0x64, "Num 4" },
+@@ -676,7 +766,7 @@
+ }
+
+ /* The idle status line (ui-style.md "Prompts": every input that works): built from the bindings, so it
+- * names the keys the player really has. "Enter change, Delete clear, Left / Right column, R reset, Esc back." */
++ * names the keys the player really has. "Enter change, Shift+Enter clear, Left / Right column, Esc back." */
+ static void pad_kb_ui_hint(const PadKeybinds* kb, char* out, size_t n)
+ {
+     int ch = pad_kb_ui_key_of(kb, "cross", 0x0D), l = pad_kb_ui_key_of(kb, "left", 0), r = pad_kb_ui_key_of(kb, "right", 0);
+@@ -686,7 +776,7 @@
+     if (bk != PKB_VK_CANCEL) bk = pad_kb_ui_key_of(kb, "circle", 0);    /* the page's Back is Circle, and Start */
+     snprintf(out, n, "%s%s", ch ? pad_kb_key_short(ch) : "", ch ? " change, " : "");
+     m = strlen(out);
+-    snprintf(out + m, n - m, "Delete clear, ");
++    snprintf(out + m, n - m, "Shift+Enter clear, ");
+     m = strlen(out);
+     if (l && r) { snprintf(cs, sizeof cs, "%s", pad_kb_key_short(l)); snprintf(out + m, n - m, "%s / %s column, ", cs, pad_kb_key_short(r)); }
+     m = strlen(out);
+@@ -704,10 +794,11 @@
+  *   dup R S              -> "1" when that key is also bound to another input, else ""
+  *   capture R S          -> starts capturing the next key for row R slot S ("ok", or "bad")
+  *   cancel               -> ends a capture and the selection
+- *   sel R S              -> the page's selected cell (Delete clears it); "sel -1 -1" = none
++ *   sel R S              -> selected cell for Ctrl+Enter / Shift+Enter; "sel -1 -1" = none
+  *   poll                 -> "busy" | "changed" (once per change) | ""
+  *   reset                -> the default bindings    clear R S  -> unbinds
+- *   state                -> "capture" | "timeout" | "conflict" | "idle" (what the footer shows)
++ *   state                -> "capture" | "timeout" | "taken" | "conflict" | "idle"
++ *   taken key|row        -> rejected key, or the row of its owner (-1 for a hidden action)
+  *   cf key|a|b           -> the first conflict: its key name, the first and the second row number
+  *   cap                  -> the row being captured  hint       -> the idle line (keys from the bindings)
+  *   caphint              -> the capture line's tail
+@@ -754,7 +845,7 @@
+     if (!strcmp(verb, "key") || !strcmp(verb, "dup")) {
+         if (in < 0 || s < 0 || s >= PKB_SLOTS) { snprintf(out, n, verb[0] == 'k' ? "?" : ""); return 0; }
+         k = kb->key[in][s];
+-        if (verb[0] == 'd') { snprintf(out, n, "%s", pad_kb_key_uses(kb, k) > 1 ? "1" : ""); return 0; }
++        if (verb[0] == 'd') { snprintf(out, n, "%s", pad_kb_key_uses(kb, k) > 1 ? "1" : ""); return 0; }
+         if (u->phase != PKB_UI_IDLE && u->row == r && u->slot == s) { snprintf(out, n, "..."); return 0; }
+         snprintf(out, n, "%s", pad_kb_ui_keytext(k));
+         return 0;
+@@ -766,14 +857,18 @@
+         snprintf(out, n, "ok");
+         return 0;
+     }
+-    if (!strcmp(verb, "cancel")) {
++    if (!strcmp(verb, "cancel") || !strcmp(verb, "leaving")) {
+         u->sel = 0;
+         if (u->phase != PKB_UI_IDLE) { u->phase = PKB_UI_IDLE; u->suppress = 1; u->result = PKB_R_CANCEL; u->gen++; }
+         return 0;
+     }
+     if (!strcmp(verb, "sel")) {
+-        u->sel = in >= 0 && s >= 0 && s < PKB_SLOTS ? r + 1 : 0;
+-        u->sel_slot = u->sel ? s : 0;
++        const int sel = in >= 0 && s >= 0 && s < PKB_SLOTS ? r + 1 : 0;
++        const int slot = sel ? s : 0;
++        if ((sel != u->sel || slot != u->sel_slot) && u->phase == PKB_UI_IDLE)
++            u->result = PKB_R_NONE;
++        u->sel = sel;
++        u->sel_slot = slot;
+         return 0;
+     }
+     if (!strcmp(verb, "poll")) {
+@@ -782,8 +877,10 @@
+         return 0;
+     }
+     if (!strcmp(verb, "reset")) {
+-        PadKeybinds keep = *kb;   /* 4011/4013: the Keyboard page's reset keeps the Button prompts and the pad layout */
+-        pad_kb_defaults(kb); kb->prompts = keep.prompts; kb->padmap = keep.padmap; memcpy(kb->padc, keep.padc, sizeof kb->padc); u->phase = PKB_UI_IDLE; u->gen++; u->result = PKB_R_NONE;
++        PadKeybinds defaults;
++        pad_kb_defaults(&defaults);
++        memcpy(kb->key, defaults.key, sizeof kb->key);
++        u->phase = PKB_UI_IDLE; u->gen++; u->result = PKB_R_NONE;
+         snprintf(out, n, "ok");
+         return 1;
+     }
+@@ -793,9 +890,20 @@
+         snprintf(out, n, "ok");
+         return 1;
+     }
++    if (!strcmp(verb, "taken")) {
++        if (u->result != PKB_R_TAKEN) return 0;
++        if (!strcmp(cmd, "taken key")) snprintf(out, n, "%s", pad_kb_key_short(u->vk));
++        else if (!strcmp(cmd, "taken row")) {
++            int row = 0;
++            while (row < PKB_N_ROWS && pad_kb_row_input(row) != u->taken_input) ++row;
++            snprintf(out, n, "%d", row == PKB_N_ROWS ? -1 : row);
++        }
++        return 0;
++    }
+     k = pad_kb_first_conflict(kb, &ca, &cb);
+     if (!strcmp(verb, "state")) {
+-        snprintf(out, n, "%s", u->phase != PKB_UI_IDLE ? "capture" : u->result == PKB_R_TIMEOUT ? "timeout" : k ? "conflict" : "idle");
++        snprintf(out, n, "%s", u->phase != PKB_UI_IDLE ? "capture" : u->result == PKB_R_TIMEOUT ? "timeout" :
++                 u->result == PKB_R_TAKEN ? "taken" : k ? "conflict" : "idle");
+         return 0;
+     }
+     if (!strcmp(verb, "cf")) {
+diff --git a/libs/input/cellPad.c b/libs/input/cellPad.c
+--- a/libs/input/cellPad.c
++++ b/libs/input/cellPad.c
+@@ -295,6 +295,14 @@
+ }
+ static int pad_kb_down_none(void* ctx, int vk) { (void)ctx; (void)vk; return 0; }
+
++static int pad_kb_down_editor(void* ctx, int vk)
++{
++    /* Chord modifiers are consumed by the editor rather than by a gameplay binding. */
++    if (vk >= 0xA0 && vk <= 0xA3) return 0;
++    return pad_kb_down_win(ctx, vk);
++}
++
++
+ static char* pad_kb_read_w(const wchar_t* path)       /* malloc'd, NUL-terminated; NULL if unreadable */
+ {
+     FILE* f = _wfopen(path, L"rb");
+@@ -458,6 +466,8 @@
+     return force == 2 ? dev_is_keyboard : force;
+ }
+
++int (*g_pad_keyboard_menu_hook)(void);
++
+ /* First key bound to a pad button bit (CELL_PAD_CTRL_*), or 0; slot order. For keycap prompts. */
+ int pad_kb_key_for_button(unsigned bit)
+ {
+@@ -477,6 +487,10 @@
+ {
+     int i = pad_kb_input_by_name(name, strlen(name)), vk = 0;
+     if (i < 0 || slot < 0 || slot >= PKB_SLOTS) return 0;
++    if (g_pad_keyboard_menu_hook && g_pad_keyboard_menu_hook()) {
++        const unsigned button = pad_kb_inputs[i].btn;
++        if (pad_kb_menu_key_for_button(button, 0)) return pad_kb_menu_key_for_button(button, slot);
++    }
+     {   /* 6050: the prompt names the button that does the action now; show the key whose role lands there */
+         unsigned short roles[16];
+         if (pad_kb_inputs[i].btn && pad_kb_roles_now(roles)) {
+@@ -492,6 +506,9 @@
+
+ /* KZ3_KB_TEST_KEY=<key name>: a capture that waits for a key gets this one after 0.7 s (Xvfb runs have no keyboard
+  * focus; the page's capture is otherwise untestable there). */
++
++static PadKbMenuLatch s_kb_menu;
++
+ static int pad_kb_test_key(void)
+ {
+     static int vk = -2;
+@@ -509,6 +526,8 @@
+     if (off < 0) off = getenv("PAD_NO_KEYBOARD") ? 1 : 0;
+     s_kb_state.buttons = 0; s_kb_state.dirs = 0;
+     if (off) return;
++    const int enhanced = g_pad_keyboard_menu_hook != NULL;
++    const int menu = enhanced && g_pad_keyboard_menu_hook();
+
+     AcquireSRWLockExclusive(&s_kb_lock);
+     if (!s_kb_ready) pad_kb_ensure_loaded();
+@@ -553,7 +572,11 @@
+             return;
+         }
+     }
+-    s_kb_state = pad_kb_eval(&s_kb, pad_kb_down_win, NULL);
++    if (!enhanced) s_kb_state = pad_kb_eval(&s_kb, pad_kb_down_win, NULL);
++    else {
++        const PadKbDown down = menu && s_kb_ui.sel ? pad_kb_down_editor : pad_kb_down_win;
++        s_kb_state = pad_kb_eval_mode(&s_kb, down, NULL, &s_kb_menu, menu);
++    }
+     /* KZ2 patch 4016: a key going down, not a key being down (KZ3 4011 took the held state). Under Proton on a Wayland
+      * desktop a key can read as held with nobody touching the keyboard (a release the window never saw), and every
+      * idle moment then switched the prompts back to keycaps: "last input: keyboard (port -1)" after each pad input,
+@@ -602,20 +625,20 @@
+          * button it got when it went down */
+         static PadKbRoleLatch latch;
+         unsigned short roles[16];
+-        const int on = pad_kb_roles_now(roles);
++        const int on = !s_kb_menu.menu && pad_kb_roles_now(roles);
+         static int was_on, said;
+         if (was_on && !on && k->buttons && said < 20) {   /* the table lapsed under a held key: the latch keeps it */
+             said++; printf("[keys] on-foot table lapsed with keys 0x%04X held (kept as pressed)\n", k->buttons); fflush(stdout);
+         }
+         was_on = on;
+-        keys = pad_kb_roles_latch(&latch, on ? roles : NULL, k->buttons);
++        keys = s_kb_menu.menu ? k->buttons : pad_kb_roles_latch(&latch, on ? roles : NULL, k->buttons);
+     }
+     {   /* 6060: the tilt keys: grab + full tilt, only while a valve or charge reads the tilt (after the roles: the
+          * grab is the game's L1 + R1 under every layout) */
+         static PadKbTilt tilt;
+         static int said, last = -1;
+         unsigned char trx = 128; unsigned short tb = 0;
+-        const int on = pad_kb_tilt(&tilt, k->dirs, pad_motion_tilt_live(), &trx, &tb);
++        const int on = pad_kb_tilt(&tilt, k->dirs, !s_kb_menu.menu && pad_motion_tilt_live(), &trx, &tb);
+         if (on) { hs->buttons |= tb; hs->analog_rx = trx; }
+         const int now = on ? trx : -1;
+         if (now != last && said < 400) {   /* each change: tilt left / right / released */

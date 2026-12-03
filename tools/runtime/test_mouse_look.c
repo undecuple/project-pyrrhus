@@ -8,6 +8,9 @@
 
 static int fails;
 #define CHECK(c) do { if (!(c)) { printf("FAIL line %d: %s\n", __LINE__, #c); fails++; } } while (0)
+#ifdef NEAR /* windows.h provides a legacy calling-convention macro with this name. */
+#undef NEAR
+#endif
 #define NEAR(a, b) (fabs((double)(a) - (double)(b)) < 1e-5 * (1.0 + fabs((double)(b))))
 
 int main(int argc, char** argv)
@@ -53,6 +56,17 @@ int main(int argc, char** argv)
     CHECK(kz2_gp_apply_mouse_env(&c, "0", "1.5", "2", NULL, "1") == 0 && c.mouse_look == 0 && c.mouse_sens == 1.5f &&
           c.mouse_zoom == 2.0f && c.mouse_invert == 1);
     CHECK(kz2_gp_apply_mouse_env(&c, "x", "nan", "", "1e9", NULL) == 3 && c.mouse_sens == 1.5f && c.mouse_yaw == 0.022f);
+    {
+        float hip_x, hip_y, ads_x, ads_y;
+        CHECK(kz2_gp_ini_parse("[mouse]\nmouse_hip_sensitivity=1.0\nmouse_ads_sensitivity=0.25\nmouse_invert_y=1\n", &c) == 0);
+        CHECK(c.mouse_sens == KZ2_MOUSE_SENS_DEF && c.mouse_hip == 1.0f && c.mouse_ads == 0.25f);
+        kz2_mouse_angles(&c, 100, 100, 0, &hip_x, &hip_y);
+        kz2_mouse_angles(&c, 100, 100, 1, &ads_x, &ads_y);
+        CHECK(hip_x > 0.0f && hip_y > 0.0f && NEAR(ads_x, hip_x * 0.25f) && NEAR(ads_y, hip_y * 0.25f));
+        CHECK(kz2_gp_apply_mouse_env(&c, NULL, NULL, "0.5", NULL, NULL) == 0);
+        kz2_mouse_angles(&c, 100, 100, 1, &ads_x, &ads_y);
+        CHECK(NEAR(ads_x, hip_x * 0.5f) && NEAR(ads_y, hip_y * 0.5f));
+    }
     /* arithmetic: 2.5 x 0.022 deg = 0.055 deg per count, the same for every speed (no acceleration) */
     kz2_gp_ini_parse("", &c);
     const float k = kz2_mouse_rad_per_count(&c);

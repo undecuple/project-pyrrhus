@@ -14,8 +14,7 @@
  *     port/kz2/kz2_port_settings.cpp applies the change live and writes the ini key.
  *   - ini_get / ini_set: one "key = value" in one [section] of an ini text, every other line kept as it was
  *     (display.ini also holds mode/scaling/filter, written by Alt+Enter through the same ini_set).
- * Labels: the English text in the table. ASSUMPTION: the other 17 page languages show the English label too (the game's
- * own rows are translated in each page's text; ours have no translation yet: label_for() is where one would go).
+ * Labels and choice values follow the language of the current native options page.
  * Pure (no guest memory, no files), so tools/runtime/test_port_rows.sh tests it on the host. */
 #pragma once
 #include <math.h>
@@ -26,7 +25,8 @@
 #include <string>
 #include <vector>
 
-#include "kz2_menu_text.h"   /* Anchor, find_all, once, renumber, check */
+#include "kz2_menu_text.h"
+#include "kz2_menu_translations.h"   /* Anchor, find_all, once, renumber, check */
 
 namespace kz2rows {
 
@@ -72,7 +72,20 @@ inline int find(const std::string& id)
 }
 
 /* the label a page language shows (see the ASSUMPTION above) */
-inline const char* label_for(const Row& r, const std::string& lang) { (void)lang; return r.label; }
+inline const char* label_for(const Row& r, kz2mt::MenuLanguage language)
+{
+    const char* const spanish[] = { "CAMPO DE VISIÓN", "REESCALADO", "NITIDEZ",
+                                    "SINCRONIZACIÓN VERTICAL", "OMITIR INTRO (AL REINICIAR)" };
+    const int row = find(r.id);
+    return kz2mt::tr(language, r.label, row >= 0 ? spanish[row] : r.label);
+}
+
+inline std::string display_value(const std::string& value, kz2mt::MenuLanguage language)
+{
+    if (value == "OFF") return kz2mt::tr(language, "OFF", "DESACTIVADO");
+    if (value == "ON") return kz2mt::tr(language, "ON", "ACTIVADO");
+    return value;
+}
 
 /* clamp to [min, max] and round to the step grid from min; NaN -> default */
 inline double snap(const Row& r, double v)
@@ -325,18 +338,141 @@ inline std::string row_markup(const Row& r, long y, long h, long g, const std::s
                "\" /> <_r name=\"slider" + r.tag + "\" c=\"_SliderMedium\" p=\"250,,220,\" a=\"true\" d=\"LEFT_BUTTON\" i=\"RIGHT_BUTTON\" m=\"" +
                num(r.min, r.decimals) + "\" s=\"" + num(r.step, r.decimals) + "\" u=\"" + num(r.def, r.decimals) + "\" x=\"" +
                num(r.max, r.decimals) + "\" /> <_t name=\"text" + r.tag + "Value\" c=\"_Medium\" p=\"484,,120,\" a=\"true\" >" +
-               kz2mt::attr(shown(r, r.def)) + "</_t> <_i: name=\"!\" g=\"" + G + "\" /> ";
+               kz2mt::attr(display_value(shown(r, r.def), lang)) + "</_t> <_i: name=\"!\" g=\"" + G + "\" /> ";
     }
     return "<_i name=\"item" + std::string(r.tag) + "\" c=\"_Medium\" p=\"," + Y + ",620," + H + "\" g=\"" + G +
            "\" h=\"static://script.optionsmenuscript.PcCycle_" + r.id + "\" t=\"" + label + "\" /> <_t name=\"text" + r.tag +
-           "Value\" c=\"_Medium\" p=\"250,,220,\" a=\"true\" >" + kz2mt::attr(shown(r, r.def)) + "</_t> <_i: name=\"!\" g=\"" + G + "\" /> ";
+           "Value\" c=\"_Medium\" p=\"250,,220,\" a=\"true\" >" + kz2mt::attr(display_value(shown(r, r.def), lang)) + "</_t> <_i: name=\"!\" g=\"" + G + "\" /> ";
 }
 
-inline std::string script_functions(const std::string& nl)
+inline std::string mouse_panel(kz2mt::MenuLanguage language)
+{
+    struct MouseControl {
+        const char* id;
+        const char* tag;
+        const char* english;
+        const char* spanish;
+        bool slider;
+    };
+    constexpr MouseControl controls[] = {
+        { "sens", "MouseSens", "HIP-FIRE SENSITIVITY", "SENSIBILIDAD DE CADERA", true },
+        { "zoom", "MouseZoom", "AIMED SENSITIVITY", "SENSIBILIDAD CON MIRA", true },
+        { "invert", "MouseInvert", "INVERT Y AXIS", "INVERTIR EJE Y", false },
+    };
+    std::string body = "<_p name=\"panelMouse\" c=\"_Normal\" p=\"196,196,956,235\" a=\"default\" g=\"0\" m=\"true\" /> "
+        "<_l name=\"listMouse\" c=\"TransparentList\" p=\"14,10,928,150\" a=\"true\" bn=\"DOWN_BUTTON\" bp=\"UP_BUTTON\" g=\"1\" m=\"true\" sa=\"300\" sh=\"false\" /> ";
+    std::string script = R"lua(
+global gMouseReady = false
+global gMouseDirty = false
+
+function Mouse(cmd)
+    gPlayerProfile:SetTimeZone("pc:mouse " .. cmd)
+    return gPlayerProfile:GetTimeZone()
+end
+
+function MouseInvertText(v)
+    if v == "1" then return YES_VALUE end
+    return NO_VALUE
+end
+
+function MouseSet(id, tag)
+    if not gMouseReady then return end
+    local v = Mouse("set " .. id .. " " .. gBrowser:GetTagByName("slider" .. tag):GetCurrentValue())
+    gBrowser:GetTagByName("text" .. tag .. "Value"):SetValue(v)
+    gMouseDirty = true
+end
+
+function MouseCycle()
+    local v = Mouse("cycle invert")
+    gBrowser:GetTagByName("textMouseInvertValue"):SetValue(MouseInvertText(v))
+    gMouseDirty = true
+end
+
+function MouseSave(cmd)
+    local result = Mouse(cmd)
+    if result == "pending" then return end
+    gMouseDirty = false
+    if result == "error" then
+        gBrowser:GetTagByName("mouseHint"):SetValue(SAVE_ERROR)
+    else
+        gBrowser:GetTagByName("mouseHint"):SetValue("")
+    end
+end
+
+function MouseReset()
+    Mouse("reset")
+    MouseInit()
+    gMouseDirty = true
+end
+
+function OnUpdatePage()
+    if gMouseDirty then MouseSave("save") end
+end
+
+function OnLeavePage()
+    if gMouseReady then Mouse("flush") end
+end
+
+function ClosePanel()
+    MouseSave("flush")
+    gMouseReady = false
+end
+)lua";
+    auto substitute = [&](const char* token, const std::string& value) {
+        script.replace(script.find(token), strlen(token), value);
+    };
+    substitute("YES_VALUE", kz2mt::lua(kz2mt::tr(language, "YES", "SÍ")));
+    substitute("NO_VALUE", kz2mt::lua(kz2mt::tr(language, "NO", "NO")));
+    substitute("SAVE_ERROR", kz2mt::lua(kz2mt::tr(language, "Could not save the mouse settings.",
+                                                "No se han podido guardar los ajustes del ratón.")));
+    script += "\nfunction MouseInit()\n    gMouseReady = false\n";
+    std::string on_change, callbacks;
+    for (size_t i = 0; i < sizeof controls / sizeof controls[0]; ++i) {
+        const MouseControl& r = controls[i];
+        const std::string label = kz2mt::attr(kz2mt::tr(language, r.english, r.spanish));
+        const std::string group = std::to_string(2 + i);
+        body += "<_i name=\"item" + std::string(r.tag) + "\" c=\"_Medium\" p=\"," + std::to_string(34 * i) +
+                ",928,34\" g=\"" + group + "\" t=\"" + label + "\"";
+        if (r.slider) {
+            body += " /> <_r name=\"slider" + std::string(r.tag) +
+                    "\" c=\"_SliderMedium\" p=\"390,,280,\" a=\"true\" d=\"LEFT_BUTTON\" i=\"RIGHT_BUTTON\" m=\"" +
+                    "0.5\" s=\"0.5\" u=\"1.0\" x=\"5.0\" />";
+        } else body += " h=\"static://script.mousescript.MouseCycle()\" />";
+        body += " <_t name=\"text" + std::string(r.tag) +
+                "Value\" c=\"_Medium\" p=\"700,,175,\" a=\"true\" /> <_i: name=\"!\" g=\"" + group + "\" /> ";
+        const std::string slider = std::string("gBrowser:GetTagByName(\"slider") + r.tag + "\")";
+        const std::string id = r.id, tag = r.tag, value = "value" + tag;
+        script += "    local " + value + " = Mouse(\"get " + id + "\")\n";
+        if (r.slider) {
+            script += "    " + slider + ":SetCurrentValue(tonumber(" + value + ") or 1)\n";
+            script += "    gBrowser:GetTagByName(\"text" + tag + "Value\"):SetValue(" + value + ")\n";
+            const std::string callback = "Change" + tag;
+            on_change += "    " + slider + ":SetOnChange(\"mousescript." + callback + "\")\n";
+            callbacks += "function " + callback + "() MouseSet(\"" + id + "\", \"" + tag + "\") end\n";
+        } else {
+            script += "    gBrowser:GetTagByName(\"text" + tag + "Value\"):SetValue(MouseInvertText(" + value + "))\n";
+        }
+    }
+    script += "    gMouseReady = true\nend\n\nfunction OpenPanel()\n    MouseInit()\n" + on_change +
+              "    gBrowser:GetTagByName(\"listMouse\"):SetSelected(true)\n";
+    script += std::string("    gBrowserContext:SetPageValue(\"buttonlegend.cancel\", \"") + kz2mt::tr(language, "BACK", "ATRÁS") + "\")\nend\n" + callbacks;
+    body += std::string("<_i name=\"itemMouseReset\" c=\"_Medium\" p=\",102,928,34\" g=\"5\" h=\"static://script.mousescript.MouseReset()\" t=\"") +
+            kz2mt::tr(language, "RESTORE DEFAULTS", "RESTABLECER VALORES") + "\" /> <_i: name=\"!\" g=\"5\" /> <_l: name=\"!\" g=\"1\" /> ";
+    body += std::string("<_t name=\"mouseHint\" c=\"_Small\" p=\"14,165,928,29\" l=\"#FFFFFFC0\" >") +
+            "</_t> <_p: name=\"!\" g=\"0\" /> <_s name=\"mousescript\" ><![CDATA[\n" + script + "]]></_s> ";
+    return body;
+}
+
+inline std::string script_functions(const std::string& nl, kz2mt::MenuLanguage language)
 {
     std::string s;
     auto a = [&](const std::string& l) { s += l + nl; };
-    a("function Pc(cmd)"); a("gPlayerProfile:SetTimeZone(\"pc:\" .. cmd)"); a("return gPlayerProfile:GetTimeZone()"); a("end");
+    a("function Pc(cmd)");
+    a("gPlayerProfile:SetTimeZone(\"pc:\" .. cmd)");
+    a("local value = gPlayerProfile:GetTimeZone()");
+    a("if value == \"OFF\" then return " + kz2mt::lua(display_value("OFF", language)) + " end");
+    a("if value == \"ON\" then return " + kz2mt::lua(display_value("ON", language)) + " end");
+    a("return value"); a("end");
     a("function PcInit()");
     for (int i = 0; i < NROWS; i++) {
         const Row& r = kz2_port_rows[i];
@@ -420,10 +556,59 @@ inline std::string display_rows(const std::string& text, const std::string& lang
         t = after_line(t, "function InitOptionSettings()", "PcInit()" + nl, "InitOptionSettings");
         t = after_line(t, "function ResetDisplaySettings()", "PcReset()" + nl, "ResetDisplaySettings");
         const size_t f = kz2mt::once(t, "function ToggleCheckBox(checkbox)", "ToggleCheckBox");
-        t = t.substr(0, f) + script_functions(nl) + t.substr(f);
+        t = t.substr(0, f) + script_functions(nl, lang) + t.substr(f);
     }
     const std::vector<std::string> bad = kz2mt::check(t);
     if (!bad.empty()) throw kz2mt::Anchor("port rows: " + bad[0]);
+    return t;
+}
+
+inline std::string audio_row(const std::string& text, kz2mt::MenuLanguage language)
+{
+    std::string t = text;
+    const std::string nl = t.find("\r\n") != std::string::npos ? "\r\n" : "\n";
+    const std::string list_name = "<_l name=\"listAudioSettings\" ";
+    const std::string reset_name = "<_i name=\"itemResetAudioSettings\" ";
+    size_t list = kz2mt::once(t, list_name, "listAudioSettings");
+    size_t reset = kz2mt::once(t, reset_name, "itemResetAudioSettings");
+    long lf[4], rf[4];
+    size_t begin, end;
+    if (reset < list || !p_fields(t, reset, rf, &begin, &end) || rf[3] <= 0)
+        throw kz2mt::Anchor("itemResetAudioSettings p=");
+    const long group = g_of(t, reset);
+    if (group <= 0) throw kz2mt::Anchor("itemResetAudioSettings g=");
+
+    t = kz2mt::renumber(t, group, 1);
+    reset = kz2mt::once(t, reset_name, "itemResetAudioSettings");
+    if (!p_fields(t, reset, rf, &begin, &end)) throw kz2mt::Anchor("itemResetAudioSettings p=");
+    const long row_y = rf[1];
+    const long height = rf[3];
+    rf[1] += height;
+    t.replace(begin, end - begin, p_text(rf));
+    const std::string g = std::to_string(group);
+    t.insert(reset, "<_i name=\"itemPcAudioOutput\" c=\"_Medium\" p=\"," + std::to_string(row_y) +
+        ",620," + std::to_string(height) + "\" g=\"" + g +
+        "\" h=\"static://script.optionsmenuscript.PcAudioOutput(true)\" t=\"" +
+        kz2mt::tr(language, "AUDIO OUTPUT (NEXT START)", "SALIDA DE AUDIO (AL REINICIAR)") +
+        "\" /> <_t name=\"textPcAudioOutput\" c=\"_Medium\" p=\"410,,170,\" a=\"true\" /> "
+        "<_i: name=\"!\" g=\"" + g + "\" /> ");
+    list = kz2mt::once(t, list_name, "listAudioSettings");
+    if (!p_fields(t, list, lf, &begin, &end)) throw kz2mt::Anchor("listAudioSettings p=");
+    lf[3] += height;
+    t.replace(begin, end - begin, p_text(lf));
+
+    const std::string script = "function PcAudioOutput(cycle)" + nl +
+        "local cmd = \"pc:audio get\"" + nl +
+        "if cycle then cmd = \"pc:audio cycle\" end" + nl +
+        "gPlayerProfile:SetTimeZone(cmd)" + nl +
+        "local value = gPlayerProfile:GetTimeZone()" + nl +
+        "if value == \"AUTO\" then value = " + kz2mt::lua(kz2mt::tr(language, "AUTO", "AUTO")) + " end" + nl +
+        "gBrowser:GetTagByName(\"textPcAudioOutput\"):SetValue(value)" + nl +
+        "end" + nl;
+    t.insert(kz2mt::once(t, "function ToggleCheckBox(checkbox)", "ToggleCheckBox"), script);
+    t = after_line(t, "function InitOptionSettings()", "PcAudioOutput(false)" + nl, "InitOptionSettings");
+    const auto bad = kz2mt::check(t);
+    if (!bad.empty()) throw kz2mt::Anchor("audio row: " + bad[0]);
     return t;
 }
 

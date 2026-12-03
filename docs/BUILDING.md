@@ -146,6 +146,7 @@ There is no ini file for the program itself. It reads these environment variable
 | `KZ2_PROMPTS` | Button prompt symbols: `ps3`, `ps4`, `xbox` or `keyboard`. Unset: chosen from the pad in use. |
 | `KZ2_DISPLAY` | `borderless`, `windowed` or `fullscreen`. Unset: the game's `display.ini` decides; with no `display.ini` a new install starts borderless (Alt+Enter switches to a window and back). |
 | `KZ2_SKIP_INTRO` | `0` shows the opening movie page, `1` starts at the main menu. Unset: Options > Display's saved **Skip intro (next start)** choice decides; the default is off. |
+| `KZ2_MOUSE_MENU` | `1` enables the optional Windows 1.29 on-foot sensitivity settings. The panel also requires `KZ2_KEYBOARD_EDITOR=1` and the menu bridge. A fresh profile uses 1.0 on both sliders, which preserves the existing sensitivity. |
 | `KZ2_MOUSE_MOUNTED` | `0` turns mouse look off on mounted guns and the EXO's camera (on by default while mouse look is on). |
 | `KZ2_AUDIO_STEREO` | `1`: the game is told the sound output is stereo and makes its own stereo mix (headphones, stereo speakers). `0`: it is told 5.1 and the port folds its 5.1 mix down to stereo, as up to 0.1.14. Unset: `gameplay.ini` `[audio] stereo` decides; its default `auto` is `0` in this version. |
 | `KZ2_LUA_UNWIND` | `0` restores the previous guest jump behavior for diagnosis. Leave unset for corrected protected Lua error handling. |

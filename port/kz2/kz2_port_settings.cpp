@@ -16,6 +16,7 @@
 #include <vector>
 
 #include "kz2_port_rows.h"
+#include "kz2_audio_settings.h"
 
 extern "C" {
 void kz2_fov_set(double deg);                              /* kz2_ppu_overrides.cpp */
@@ -84,6 +85,7 @@ void load_locked(void)
 {
     if (g_loaded) return;
     g_loaded = true;
+    kz2audio::initialize();
     kz2rows::defaults(&g_st);
     std::string shown;
     const std::string ini = read_file("display.ini", &shown);

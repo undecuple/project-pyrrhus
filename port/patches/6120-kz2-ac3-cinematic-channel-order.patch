@@ -1,0 +1,48 @@
+Restore the PS3 AC3 5.1 channel order from the local Pyrrhus Setup Test (MIT).
+
+diff --git a/libs/codec/cellAdec.c b/libs/codec/cellAdec.c
+--- a/libs/codec/cellAdec.c
++++ b/libs/codec/cellAdec.c
+@@ -10,6 +10,7 @@
+  */
+
+ #include "cellAdec.h"
++#include "adec_ac3_channels.h"
+ #include <stdio.h>
+ #include <stdlib.h>   /* getenv -- an implicit decl returns int, truncating the pointer */
+ #include <string.h>
+@@ -228,10 +229,16 @@
+             ff->av_frame_unref(f);
+             continue;
+         }
++        /* The PS3 AC3 output puts center before right and LFE last. FFmpeg's
++         * native 5.1 layouts are L, R, C, LFE, surround L, surround R. */
++        const int native_5_1 = f->ch_layout.order == AV_CHANNEL_ORDER_NATIVE &&
++            (f->ch_layout.u.mask == AV_CH_LAYOUT_5POINT1 ||
++             f->ch_layout.u.mask == AV_CH_LAYOUT_5POINT1_BACK);
+         u32 i = 0;
+         for (int s = 0; s < ns; s++)
+             for (int c = 0; c < ch; c++) {
+-                float v = adec_ff_sample(f, ch, c, s);
++                int source_channel = adec_ac3_source_channel(ch, native_5_1, c);
++                float v = adec_ff_sample(f, ch, source_channel, s);
+                 u32 w;
+                 memcpy(&w, &v, 4);
+                 d->pcm[i++] = (w >> 24) | ((w >> 8) & 0xFF00u) | ((w << 8) & 0xFF0000u) | (w << 24);
+diff --git a/libs/codec/adec_ac3_channels.h b/libs/codec/adec_ac3_channels.h
+new file mode 100644
+--- /dev/null
++++ b/libs/codec/adec_ac3_channels.h
+@@ -0,0 +1,12 @@
++/* SPDX-License-Identifier: MIT */
++#ifndef PS3RECOMP_ADEC_AC3_CHANNELS_H
++#define PS3RECOMP_ADEC_AC3_CHANNELS_H
++
++/* Convert FFmpeg's native 5.1 order to PS3 cellAdec order. */
++static inline int adec_ac3_source_channel(int channels, int native_5_1, int channel)
++{
++    static const int ps3_ac3_5_1[] = {0, 2, 1, 4, 5, 3};
++    return channels == 6 && native_5_1 ? ps3_ac3_5_1[channel] : channel;
++}
++
++#endif
