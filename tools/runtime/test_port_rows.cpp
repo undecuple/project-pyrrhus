@@ -8,6 +8,7 @@
 #include <sstream>
 
 #include "kz2_port_rows.h"
+#include "kz2_menu_connections.h"
 
 static int fails = 0;
 static void ok(bool c, const std::string& what)
@@ -25,9 +26,44 @@ static std::string slurp(const std::string& p)
 
 static size_t count(const std::string& t, const std::string& s) { return kz2mt::find_all(t, s).size(); }
 
+static bool mouse_reply(const char* command, char* reply, size_t capacity)
+{
+    if (std::strcmp(command, "get sens") != 0) return false;
+    std::snprintf(reply, capacity, "%s", "1.0");
+    return true;
+}
+
+static bool audio_reply(const char* command, char* reply, size_t capacity)
+{
+    if (std::strcmp(command, "cycle") != 0) return false;
+    std::snprintf(reply, capacity, "%s", "2.1");
+    return true;
+}
+
+static void test_settings_connections()
+{
+    using namespace kz2menu;
+    char reply[32];
+    ok(!connected(Settings::Mouse) && !connected(Settings::Audio), "settings controls default to disconnected");
+    ok(!dispatch("get fov", reply, sizeof reply), "Display goes through its original bridge");
+    ok(dispatch("mouse get sens", reply, sizeof reply) && std::strcmp(reply, "error") == 0,
+       "unconnected mouse command returns a safe error");
+    ok(!connect(Settings::Mouse, nullptr) && connect(Settings::Mouse, mouse_reply) &&
+       !connect(Settings::Mouse, audio_reply), "register Mouse once");
+    ok(connected(Settings::Mouse) && !connected(Settings::Audio), "Mouse is independent of Audio");
+    ok(dispatch("mouse get sens", reply, sizeof reply) && std::strcmp(reply, "1.0") == 0,
+       "Mouse receives the unprefixed command");
+    ok(connect(Settings::Audio, audio_reply) && connected(Settings::Audio), "register Audio independently");
+    ok(dispatch("audio cycle", reply, sizeof reply) && std::strcmp(reply, "2.1") == 0,
+       "Audio receives the unprefixed command");
+    ok(dispatch("audio get", reply, sizeof reply) && std::strcmp(reply, "error") == 0,
+       "unsupported provider command clears the previous reply");
+}
+
 int main()
 {
     using namespace kz2rows;
+    test_settings_connections();
     const Row& fov = kz2_port_rows[find("fov")];
     const Row& up = kz2_port_rows[find("upscale")];
     const Row& sh = kz2_port_rows[find("sharpness")];

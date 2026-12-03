@@ -261,8 +261,11 @@ static const char* kz2_guest_str(uint32_t ea, char* buf, size_t cap)
     lifted(ctx);
     if (log) fprintf(stderr, "[kz2-page]   -> pending(0x11F2504)=%u\n", vm_read8(0x11F2504));
 }
+extern "C" void kz2_menu_input_note(uint32_t svo);
+
 [[maybe_unused]] static void kz2_svo_update(ppu_context* ctx, void (*lifted)(ppu_context*))
 {
+    kz2_menu_input_note((uint32_t)ctx->gpr[3]);
     static uint32_t calls;
     static int last_pending = -1, last_ready = -1;
     const uint32_t svo = (uint32_t)ctx->gpr[3];
