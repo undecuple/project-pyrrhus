@@ -71,7 +71,12 @@ def main():
         # change of the default reaches players whose file was written before it
         check(kv.get(("audio", "stereo")) == "auto" and "c->audio_stereo = -1;" in src, "[audio] stereo default auto")
         check(got_g == gp_keys, f"[gameplay] keys {sorted(got_g)} != runtime {sorted(gp_keys)}")
-        check(got_m == mouse_keys, f"[mouse] keys {sorted(got_m)} != runtime {sorted(mouse_keys)}")
+        optional_mouse = {"mouse_hip_sensitivity": "1.0", "mouse_ads_sensitivity": "1.0",
+                          "mouse_foot_invert_y": "0"}
+        check(got_m | optional_mouse.keys() == mouse_keys and not got_m & optional_mouse.keys(),
+              f"[mouse] keys {sorted(got_m)} plus optional keys != runtime {sorted(mouse_keys)}")
+        for key, value in optional_mouse.items():
+            check(f"; {key} = {value}" in text, f"{key} documented as optional")
         check(not [k for (s, k) in kv if s not in ("gameplay", "mouse", "audio")], "keys outside the three sections")
 
         # defaults equal kz2_gp_defaults

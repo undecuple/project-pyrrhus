@@ -1343,6 +1343,7 @@ void func_003BCAA0(ppu_context* ctx) { kz2_edge_add(ctx, func_003BCAA0__lifted);
  *               pressed(11) @0x82290 (0x80D80); the cover finder @0xB1E78 (0xAD4F0) at lr 0x1764D0 (0x170C58) reports
  *               "found"; the cover function @0x1763B0 (0x170B38) resets and closes the frame (kz2_cover_end). */
 #include "kz2_gameplay.h"
+#include "kz2_mouse_settings.h"
 
 static int kz2_gp_log_on(void)
 {
@@ -2025,7 +2026,9 @@ static void kz2_mouse_pre(ppu_context* ctx)
     static PadMouseEv s_ev[PAD_MOUSE_SCRIPT_MAX];
     static double s_t0, s_dump_at = -1.0, s_last_line;
     static unsigned long long s_updates, s_moves;
-    const kz2_gameplay_cfg* c = kz2_gameplay_get();
+    kz2_gameplay_cfg settings;
+    kz2_mouse_settings_snapshot(&settings);
+    const kz2_gameplay_cfg* c = &settings;
     const double now = std::chrono::duration<double>(std::chrono::steady_clock::now().time_since_epoch()).count();
     if (!s_init) {
         s_init = 1;

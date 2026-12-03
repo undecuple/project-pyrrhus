@@ -735,6 +735,10 @@ mouse_look = 1
 mouse_sensitivity = 2.5
 ; mouse_zoom_sensitivity: a positive number up to 1000, an extra factor while zoomed.
 mouse_zoom_sensitivity = 1.0
+; The optional mouse menu writes independent gains. Leave these commented to use defaults or legacy settings.
+; mouse_hip_sensitivity = 1.0
+; mouse_ads_sensitivity = 1.0
+; mouse_foot_invert_y = 0
 ; mouse_yaw: degrees per mouse count at sensitivity 1 (0.022 is the Quake/Source value).
 mouse_yaw = 0.022
 ; mouse_invert_y = 0 | 1. 1: moving the mouse up looks down.
