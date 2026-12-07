@@ -5,7 +5,8 @@ in the pixels, determinism (two renders, same bytes), --check (passes fresh; fai
 from another generator, a palette colour gone from the stylesheet, a missing file), that stand-in fonts never write
 into installer/art, and --fetch-fonts' pin check with a fake opener. The GitHub cover images (public/assets): social
 preview 1280x640 opaque, under 1 MB, nothing but ground outside the 40 px safe margin; banner 1280x320 + 2560x640
-RGBA with transparent chamfers and an opaque body, under the banner limit; size limits enforced; --check covers them. SKIP without Pillow. Exit 0 = PASS.
+RGBA with transparent chamfers and an opaque body, under the banner limit; size limits enforced; --check covers them.
+The launcher-hub drafts (tools/release/hub_art.py --hub) and the published set (--publish/--check): hub_checks, publish_checks. SKIP without Pillow. Exit 0 = PASS.
 
     python3 tools/release/test_installer_art.py
 """
@@ -40,6 +41,129 @@ def quiet(fn, *a):
 
 def near(c, ref, tol=40):
     return all(abs(a - b) <= tol for a, b in zip(c, ref))
+
+
+def hub_checks(tmp, nofonts, Image):
+    """tools/release/hub_art.py --hub (launcher-hub drafts): slot sizes and modes, the logo's transparency, the
+    "unofficial" tag drawn where the grid puts it, the grid inside each slot's safe area, the icon still showing the
+    palette at 64 px, determinism, hub.json, and no writes into installer/art or public/."""
+    import hub_art as hub
+    hd = tmp / "hub"
+    base = ["--hub", str(hd), "--stand-in-fonts", "--fonts", str(nofonts), "--sheet", str(tmp / "hub-sheet.png")]
+    rc, msg = quiet(hub.main, base)
+    check(rc == 0, f"hub: render with stand-in fonts {msg.strip().splitlines()[-1][:120] if msg.strip() else msg}")
+    check(hub.HUB_SIZES == {"cover.png": (600, 900), "backdrop.png": (1920, 620), "logo.png": (1600, 240),
+                            "icon.png": (512, 512)}, "hub: the four slot sizes (cover 600x900, backdrop >= 1920x620, "
+                                                    "icon 512)")
+    for v in hub.VARIANT_NAMES:
+        got = sorted(p.name for p in (hd / v).iterdir())
+        check(got == sorted(hub.HUB_SIZES), f"hub {v}: four files {got}")
+        for name, size in hub.HUB_SIZES.items():
+            im = Image.open(hd / v / name)
+            want = "RGBA" if name == "logo.png" else "RGB"
+            check(im.size == size and im.mode == want, f"hub {v}/{name} {im.size} {im.mode}")
+        lg = Image.open(hd / v / "logo.png")
+        a = lg.getchannel("A")
+        w, h = lg.size
+        check(all(a.getpixel(p) == 0 for p in ((0, 0), (w - 1, 0), (0, h - 1), (w - 1, h - 1), (w // 2, 2)))
+              and a.getextrema()[1] == 255 and a.histogram()[0] > w * h // 2,
+              f"hub {v}: logo transparent around the wordmark, opaque letters")
+        for slot in ("cover.png", "backdrop.png"):
+            im = Image.open(hd / v / slot).convert("RGB")
+            tx, ty, tcap = hub.GRID[slot]["tag"]
+            box = im.crop((tx, ty, tx + 6 * tcap, ty + tcap))
+            check(any(near(c, art.rgb("orange"), 12) for _, c in box.getcolors(1 << 16)),
+                  f"hub {v}/{slot}: the '{hub.UNOFFICIAL}' tag at {tx},{ty}")
+        ic = Image.open(hd / v / "icon.png").resize((64, 64), Image.Resampling.LANCZOS).convert("RGB")
+        cols = [c for _, c in ic.getcolors(1 << 16)]
+        lum = [sum(c) / 3 for c in cols]
+        check(max(lum) - min(lum) > 150 and any(near(c, art.rgb("orange"), 40) for c in cols)
+              and any(c[2] > c[0] + 30 and sum(c) > 450 for c in cols),
+              f"hub {v}: icon at 64 px keeps dark ground, orange and arc blue (range {max(lum) - min(lum):.0f})")
+    check(hub.UNOFFICIAL.lower().startswith("unofficial") and "killzone 2 pc port" == hub.TAGLINE.lower(),
+          "hub: 'Unofficial fan project' and the plain 'Killzone 2 PC port' line")
+    for slot in ("cover.png", "backdrop.png"):
+        g, (W, H) = hub.GRID[slot], hub.HUB_SIZES[slot]
+        x0, y0, x1, y1 = g["safe"]
+        lx, ly, lw, lh = hub.logo_box(slot)
+        inside = (x0 <= lx and lx + lw <= x1 and y0 <= ly and ly + lh <= y1 and y0 <= g["tag"][1]
+                  and g["tagline"][0] + g["tagline"][1] <= y1 and g["band"][0] >= x0 and g["band"][2] <= x1
+                  and 0 < x0 < x1 <= W and 0 < y0 < y1 <= H)
+        check(inside, f"hub {slot}: tag, title box {lx, ly, lw, lh}, tagline and band inside the safe area {g['safe']}")
+    man = json.loads((hd / "hub.json").read_text(encoding="utf-8"))
+    check(all(man["variants"][v][n]["sha256"] == art.sha256((hd / v / n).read_bytes())
+              for v in hub.VARIANT_NAMES for n in hub.HUB_SIZES) and man["stand_in_fonts"] is True,
+          "hub: hub.json matches the files and says stand-in fonts")
+    first = {p: p.read_bytes() for p in hd.rglob("*.png")}
+    rc, _ = quiet(hub.main, base)
+    check(rc == 0 and first == {p: p.read_bytes() for p in hd.rglob("*.png")}, "hub: same bytes on a re-run")
+    check(Image.open(tmp / "hub-sheet.png").size[0] > 1000, "hub: contact sheet written")
+    for bad in (art.OUT, art.PUB / "assets", art.OUT / "hub"):
+        rc, _ = quiet(hub.main, ["--hub", str(bad), "--stand-in-fonts", "--fonts", str(nofonts)])
+        check(rc == 2, f"hub: refuses to write into {bad.relative_to(art.ROOT)}")
+    publish_checks(tmp, nofonts, Image, hub, hd)
+
+
+def publish_checks(tmp, nofonts, Image, hub, hd):
+    """hub_art.py --publish / --check: the published set (the chosen variant + the site's text-free backdrop 1x/2x),
+    its manifest, and the committed set in public/assets/hub being current."""
+    from PIL import ImageChops, ImageStat
+    pd, mp = tmp / "pubhub", tmp / "hubman" / "hub.json"
+    base = ["--stand-in-fonts", "--fonts", str(nofonts), "--public-out", str(pd), "--manifest", str(mp)]
+    rc, msg = quiet(hub.main, ["--publish"] + base)
+    check(rc == 0, f"publish: stand-in render {msg.strip().splitlines()[-1][:100] if msg.strip() else ''}")
+    check(sorted(p.name for p in pd.iterdir()) == sorted(hub.PUBLISH) and hub.PUBLISH_VARIANT == "storm",
+          f"publish: the storm set + backdrop-plain 1x/2x {sorted(p.name for p in pd.iterdir())}")
+    for name, size in hub.PUBLISH.items():
+        im = Image.open(pd / name)
+        check(im.size == size and (pd / name).stat().st_size < hub.HUB_MAX_BYTES, f"publish: {name} {im.size}, under 2 MB")
+    check(all((pd / n).read_bytes() == (hd / "storm" / n).read_bytes() for n in hub.HUB_SIZES),
+          "publish: the four slots are the storm drafts, byte for byte")
+    plain, full = Image.open(pd / "backdrop-plain.png").convert("RGB"), Image.open(pd / "backdrop.png").convert("RGB")
+    tx, ty, tcap = hub.GRID["backdrop.png"]["tag"]
+    box = (tx, ty, tx + 6 * tcap, ty + tcap)
+    check(not any(near(c, art.rgb("orange"), 12) for _, c in plain.crop(box).getcolors(1 << 16))
+          and any(near(c, art.rgb("orange"), 12) for _, c in full.crop(box).getcolors(1 << 16)),
+          "publish: backdrop-plain has no tag where backdrop.png has it")
+    x0 = round(0.45 * 1920)
+    right = (x0, 0, 1920, 560)
+    diff = ImageStat.Stat(ImageChops.difference(plain.crop(right), full.crop(right))).mean
+    big = Image.open(pd / "backdrop-plain@2x.png").convert("RGB").resize((1920, 620), Image.Resampling.LANCZOS)
+    d2 = ImageStat.Stat(ImageChops.difference(big, plain)).mean
+    check(max(diff) < 1.0 and max(d2) < 8.0, f"publish: same scene without text (right side {max(diff):.2f}), 2x matches "
+          f"1x scaled ({max(d2):.2f})")
+    chk = ["--check", "--fonts", str(nofonts), "--public-out", str(pd), "--manifest", str(mp)]
+    rc, msg = quiet(hub.main, chk)
+    check(rc == 0 and "OK" in msg, f"publish --check passes fresh {msg.strip()[:80]}")
+    keep = (pd / "icon.png").read_bytes()
+    (pd / "icon.png").write_bytes(keep[:-1] + bytes([keep[-1] ^ 0xFF]))
+    rc, msg = quiet(hub.main, chk)
+    check(rc == 1 and "icon.png differs" in msg, "publish --check catches an edited image")
+    (pd / "icon.png").unlink()
+    rc, msg = quiet(hub.main, chk)
+    check(rc == 1 and "icon.png missing" in msg, "publish --check catches a missing image")
+    (pd / "icon.png").write_bytes(keep)
+    man = json.loads(mp.read_text(encoding="utf-8"))
+    good = mp.read_bytes()
+    man["generator_sha256"] = "0" * 64
+    mp.write_text(json.dumps(man), encoding="utf-8")
+    rc, msg = quiet(hub.main, chk)
+    check(rc == 1 and "another version of hub_art.py" in msg, "publish --check catches a stale generator")
+    man = json.loads(good)
+    del man["files"]["backdrop-plain@2x.png"]
+    mp.write_text(json.dumps(man), encoding="utf-8")
+    rc, msg = quiet(hub.main, chk)
+    check(rc == 1 and "hub.json lists" in msg, "publish --check catches a file left out of the manifest")
+    mp.write_bytes(good)
+    rc, _ = quiet(hub.main, chk)
+    check(rc == 0, "publish --check passes again after the restores")
+    rc, _ = quiet(hub.main, ["--publish", "--stand-in-fonts", "--fonts", str(nofonts)])
+    check(rc == 2, "publish: stand-in fonts refuse public/assets/hub and installer/art")
+    if hub.HUB_MANIFEST.is_file():
+        rc, msg = quiet(hub.main, ["--check", "--fonts", str(nofonts)])
+        check(rc == 0, f"public/assets/hub --check {msg.strip()[:200]}")
+    else:
+        print("skip public/assets/hub not published yet")
 
 
 def main():
@@ -193,6 +317,7 @@ def main():
             check(False, "fetch refuses a font that differs from its pin")
         except ValueError:
             check(True, "fetch refuses a font that differs from its pin")
+        hub_checks(tmp, nofonts, Image)
         # the committed art, when present, is current (files vs art.json; no fonts needed)
         if (art.OUT / "art.json").is_file():
             rc, msg = quiet(art.main, ["--check", "--fonts", str(nofonts)])

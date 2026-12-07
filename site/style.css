@@ -21,6 +21,7 @@
   --scan: repeating-linear-gradient(0deg, rgba(255,255,255,.015) 0 1px, transparent 1px 3px);
 }
 @media (prefers-color-scheme: light) {
+  .wm-logo { background: #17130f; }
   :root {
     --bg: #f5f0e8; --panel: #fffdf9; --panel2: #f3ebdf; --line: #d9c7ae; --rule: #e6d9c6; --glow: #f9e3cd;
     --orange: #c24f0a; --orange-hi: #a63f05; --arc: #2f6f9c; --arc-hi: #1f5a85;
@@ -48,8 +49,9 @@ h1, h2, h3, h4, .btn, .sticker, .util a, summary, th { font-family: var(--head);
 /* header: the mark and name at left, utility links, the version box at right */
 #head { display: flex; flex-wrap: wrap; align-items: center; gap: .6rem 1.5rem; padding: .8rem clamp(.8rem, 3vw, 2rem); border-bottom: 2px solid var(--orange); background: color-mix(in srgb, var(--panel) 70%, transparent); }
 .logo { display: flex; flex-wrap: wrap; align-items: center; gap: .4rem .8rem; min-width: 0; margin-right: auto; }
-.emblem svg { width: 48px; height: 30px; display: block; }
-.emblem .e1 { fill: var(--orange); } .emblem .e2 { fill: var(--arc); }
+/* the wordmark image (assets/hub/logo.png, 1600x240 with its own margin); the h1's text stays for screen readers */
+.wm-logo { display: block; width: auto; height: clamp(40px, 9vw, 60px); max-width: 100%; margin: -.2rem 0 -.35rem -.4rem; }
+.vh { position: absolute !important; width: 1px; height: 1px; margin: -1px; padding: 0; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; border: 0; }
 .wm .tag { margin: 0; font: 700 .75rem var(--head); letter-spacing: .22em; text-transform: uppercase; color: var(--dim); }
 h1 { margin: 0; white-space: nowrap; overflow-wrap: normal; font-size: clamp(1.3rem, 5.5vw, 2.3rem); line-height: 1; letter-spacing: .1em; color: var(--white); }
 h1 span { color: var(--orange-hi); margin-left: .3em; }
@@ -94,7 +96,17 @@ h3 { font-size: 1.25rem; color: var(--white); margin: 1.3rem 0 .4rem; }
 h4 { font-size: 1.05rem; color: var(--head2); margin: 1.2rem 0 .3rem; }
 .meta { margin: -.2em 0 .6em; color: var(--dim); font-size: .85rem; text-transform: uppercase; letter-spacing: .06em; }
 .small { color: var(--dim); font-size: .9rem; }
-.banner { display: block; width: 100%; height: auto; border: 1px solid var(--line); margin-bottom: 1rem; }
+/* Home hero: the text-free backdrop (assets/hub/backdrop-plain.png, decorative) behind the text, which keeps the
+   art's dark colours in both schemes; a shade from the left keeps the text readable where the towers are */
+.hero { position: relative; overflow: hidden; isolation: isolate; border: 1px solid var(--line); margin-bottom: 1rem;
+  padding: clamp(1rem, 3.5vw, 2.2rem) clamp(1rem, 3.5vw, 2.4rem) clamp(2.2rem, 5vw, 3.2rem); min-height: clamp(220px, 32vw, 360px);
+  background: #0b0a08; color: #e6e0d6; }
+.hero-bg { position: absolute; inset: 0; z-index: -2; width: 100%; height: 100%; max-width: none; object-fit: cover; object-position: right bottom; }
+.hero::before { content: ""; position: absolute; inset: 0; z-index: -1; background: linear-gradient(90deg, rgba(11,10,8,.82) 0, rgba(11,10,8,.6) 45%, rgba(11,10,8,0) 75%); }
+.hero > p { max-width: 32em; }
+.hero .lead { font-size: 1.1rem; }
+.hero .headline strong { color: #ff8a3d; }
+.hero .btn.alt { background: #17130f; color: #e6e0d6; }
 .lead { font-size: 1.15rem; max-width: 52em; }
 .headline { font-size: 1.2rem; }
 .headline strong { color: var(--orange-hi); text-transform: uppercase; letter-spacing: .05em; }
@@ -219,6 +231,7 @@ body.v-open { overflow: hidden; }
   .portal .row { grid-template-columns: 2.8rem 1fr; }
   .portal .stats { grid-column: 2; }
   .cta-box { margin-left: 0; }
+  .hero::before { background: rgba(11,10,8,.72); }
   .v-stage { grid-template-columns: 1fr; grid-template-rows: 1fr auto; }
   .v-stage figure { grid-row: 1; grid-column: 1; }
   .v-prev, .v-next { grid-row: 2; height: 3rem; width: 48%; grid-column: 1; }

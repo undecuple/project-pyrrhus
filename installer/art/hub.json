@@ -1,0 +1,64 @@
+{
+ "format": 1,
+ "variant": "storm",
+ "public_dir": "assets/hub",
+ "generator_sha256": "d28a8470e71e3d2d5cba161a8737bc3afe06cc8cf41f360de8791b9865d9b1c5",
+ "installer_art_sha256": "ae77b9db3e83d720290c616c21b6717bd25cd8d434334f5ebcf1e39287728d57",
+ "fonts_sha256": {
+  "Rajdhani-Bold.ttf": "691470dd3286a14e9677940d0bf75796179841ba5215cbda1a2c8910a3226afd",
+  "Rajdhani-Medium.ttf": "12ff7dcfe4c206e3875ac53b1762eab57de6a2fa7f5a86c26b97b88d6591eac2"
+ },
+ "fonts_source": "https://raw.githubusercontent.com/google/fonts/main/ofl/",
+ "pillow": "12.3.0",
+ "freetype": "2.14.3",
+ "files": {
+  "backdrop-plain.png": {
+   "size": [
+    1920,
+    620
+   ],
+   "bytes": 297865,
+   "sha256": "6be1d4ea49c5ec8f818363e64d8c8d808e7f4b9ed125af8987b6bac83c16e796"
+  },
+  "backdrop-plain@2x.png": {
+   "size": [
+    3840,
+    1240
+   ],
+   "bytes": 815092,
+   "sha256": "e207e3241571048225d084e8d2ef0170220325628385fd112510f9095a1b4b6d"
+  },
+  "backdrop.png": {
+   "size": [
+    1920,
+    620
+   ],
+   "bytes": 348293,
+   "sha256": "4b98b23977184c9899b70efdec4367d7c78a5c64cab7034aa01a76b315673471"
+  },
+  "cover.png": {
+   "size": [
+    600,
+    900
+   ],
+   "bytes": 218573,
+   "sha256": "4d9a36759aa32e5c71805443795e477739587b5821c65c9a82ffafa0caa919f7"
+  },
+  "icon.png": {
+   "size": [
+    512,
+    512
+   ],
+   "bytes": 128849,
+   "sha256": "2ae4ce58572447c81af5cde35a87edf4276b3c4303e7b02923529cbd96f27802"
+  },
+  "logo.png": {
+   "size": [
+    1600,
+    240
+   ],
+   "bytes": 78115,
+   "sha256": "71bac4d268ad6aa5e4251a6bfb884ad0df33e6dd2aabe11d40e61fb3d3961bbb"
+  }
+ }
+}

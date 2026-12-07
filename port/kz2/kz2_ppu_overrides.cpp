@@ -2343,12 +2343,14 @@ void func_00081F10(ppu_context* ctx) { kz2_right_stick(ctx, func_00081F10__lifte
  * KZ2_MOTION_LOG=1 adds the stick, the tilt and the hand of every getter call (at most 4000 lines).
  * each fed call also tells cellPad (pad_motion_tilt_note) that a tilt controller is reading, so the
  * keyboard's tilt_left / tilt_right keys (keybinds.ini, Z / X by default; patch 6060) give the grab and the tilt
- * only then. */
+ * only then. Patch 6118 (opt-in KZ2_VALVE_KEY_RATCHET=1): the hook also passes the reader's kind and hand angle
+ * (pad_motion_tilt_kind), and on a valve the tilt keys drop their grab on the return stroke (pad_kb_tilt_ratchet). */
 #include "kz2_motion.h"
 extern "C" int  pad_motion_port(unsigned port, unsigned char* rx);   /* cellPad.c (patch 6049) */
 extern "C" void pad_motion_set_mode(int mode);
 #ifdef _WIN32
 extern "C" void pad_motion_tilt_note(void);   /* cellPad.c (patch 6060): the tilt keys act while this is fresh */
+extern "C" void pad_motion_tilt_kind(int kind, float hand_deg);   /* cellPad.c (patch 6118): valve or charge, for the ratchet */
 #endif
 extern "C" void pad_dsu_set_port(unsigned port);   /* cellPad.c (patch 6062): DSU motion client, 0 = off */
 static int kz2_motion_log_on(void)
@@ -2421,6 +2423,10 @@ extern "C" void kz2_motion_init(void)   /* main.cpp, before the game runs */
     const char* nm = kind == 1 ? "charge" : "valve";
     const float band = kz2_gp_f32(C + (kind == 1 ? 0x114u : 0x110u)) * 57.29578f;
     const float hand = kz2_gp_f32(C + 0x100) * 57.29578f;
+#ifdef _WIN32
+    pad_motion_tilt_kind(kind, hand);   /* patch 6118: which controller reads (1 charge, 2 valve) and its hand, for the
+                                         * keyboard valve ratchet (KZ2_VALVE_KEY_RATCHET=1) */
+#endif
     if (!s_first[kind]) {
         s_first[kind] = 1;
         fprintf(stderr, "[motion] t=%.2f %s controller 0x%08X: the right stick drives the tilt (pad accelerometer %s; dead band %.3f deg;"

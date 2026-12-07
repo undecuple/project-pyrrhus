@@ -63,6 +63,7 @@ ENG_HEAD = """[pmap-thr] 0 100 wacct=rsx:frame ppu=- hook=2
 [pmap] 13 0 0 1 0 0 0 0
 [pmap] 10 10 0 129d5e00 e1000 1680280 a00 4
 [pmap] 14 11 0 1 0 0 0 0
+[pmap] 14 13 0 4000 0 0 0 0
 """
 ENG_TAIL = """[pmap] 1 20 1 129d5e00 2800 dc 4100 0
 [pmap] 10 30 0 129d5e00 e1000 1680280 a00 4
@@ -78,12 +79,24 @@ def eng(log):
 st, txt = eng(ENG_HEAD + ENG_TAIL + "[pmap] 1 40 1 129d5e00 2800 dc 4100 0\n[pmap] 13 1000 0 2 0 0 0 0\n")
 want(st['gets'] == 2 and st['clean'] == 0 and st['by_job'] == {'DepthOfField': 2} and st['surfaces'] == {'0x129D5E00': 2},
      'no write-back before the GETs: both flagged: %s' % st)
-want('5. stale reads: 2 post GETs' in txt, 'stale section printed')
+want('sync-point draw engine: site 1' in txt and 'sync-point draw engine: site 2' in txt
+     and 'sync-point walker caller exe+0x4000' in txt, 'sync timeline distinguishes both producers')
+want('5. stale reads (approximate, 4 KiB pages): 2 post GETs flagged' in txt, 'stale section qualifies the counts')
+want(st['approximate'] and st['granularity_bytes'] == 4096, 'JSON qualifies the stale counts')
 st, _ = eng(ENG_HEAD + "[pmap] 11 12 0 129d5e00 e1000 1680 a00 1\n" + ENG_TAIL +
             "[pmap] 11 32 0 129d5e00 e1000 1680 a00 1\n[pmap] 1 40 1 129d5e00 2800 dc 4100 0\n[pmap] 13 1000 0 2 0 0 0 0\n")
 want(st['gets'] == 0 and st['clean'] == 2, 'write-back before each GET: clean: %s' % st)
 st, _ = eng(ENG_HEAD + "[pmap] 11 12 0 129d5e00 e1000 1680 a00 1\n" + ENG_TAIL +
             "[pmap] 1 40 1 129d5e00 2800 dc 4100 0\n[pmap] 13 1000 0 2 0 0 0 0\n")
 want(st['gets'] == 1 and st['clean'] == 1, 'second write cycle without a write-back: only that GET flagged: %s' % st)
+st, _ = eng("""[pmap] 10 10 0 1000 100 40040 40 1
+[pmap] 1 20 1 1800 100 dc 4100 0
+[pmap] 90 30 2 1800 1234 5678 1 0
+[pmap] 1 40 1 1000 100 dc 4100 0
+[pmap] 10 50 0 1000 100 40040 40 1
+[pmap] 2 60 1 1800 100 dc 4100 0
+[pmap] 1 70 1 1000 100 dc 4100 0
+""")
+want(st['gets'] == 1 and st['clean'] == 2, 'neighboring GET, watched store and PUT all share page state: %s' % st)
 print('test_post_map: %s' % ('PASS' if not fail else 'FAIL\n  ' + '\n  '.join(fail)))
 sys.exit(1 if fail else 0)

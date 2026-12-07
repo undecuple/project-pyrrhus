@@ -15,6 +15,8 @@ recomplauncher.schema.json, read as text; nothing of theirs is copied here). Che
               install_ini.NAME; portable=1 for new files and check_updates=0 on every start (no self-update under the
               launcher); exit_codes only kz2.exe's fixed codes (main.cpp TerminateProcess or kz2_host_terminate); each setting's values are accepted by firstrun's parsers, cover all of them, and its default
               is the parser's value for a missing key
+  repo root   the public repo carries the same bytes at its root (RecompLauncher's "Check your file" reads it there):
+              export-public.sh copies it after the transforms and refuses a difference; in the export both match
   packaging   assemble_payload copies it to the payload's top folder, pack_zip requires it, the release workflow packs
               that payload into exactly one zip (so the launcher's pick is the portable zip)
   no game     no dumps, keys, shared inputs, long hex strings, decryption words
@@ -236,6 +238,19 @@ check("dumps" not in raw and "sha256" not in raw and not any(i.get("shared") or 
       "no dump values, hashes, keys or shared inputs")
 check(not re.search(r"[0-9a-fA-F]{24,}", raw), "no long hex strings")
 check(not re.search(r"decrypt (it|your|the)|klic|\.rap\b|rif\b|idps|act\.dat", raw, re.I), "no decryption steps or key files")
+
+# ---- repo root: RecompLauncher's "Check your file" reads recomplauncher.json at the public repo's root
+if public_layout.layout(REPO) != "public":                # this repo: the export makes the root copy
+    ex = read("tools/export-public.sh")
+    check(re.search(r'^cp -p installer/recomplauncher\.json "\$tmp/recomplauncher\.json"$', ex, re.M) is not None
+          and ex.index("recomplauncher.json\"\n") > ex.index("export_public_transforms.py \"$tmp\"")
+          and 'cmp -s "$tmp/recomplauncher.json" "$tmp/installer/recomplauncher.json"' in ex,
+          "export-public.sh copies installer/recomplauncher.json to the export root after the transforms and refuses a "
+          "difference")
+else:                                                      # the public repo: both copies present, byte-identical
+    root = os.path.join(REPO, "recomplauncher.json")
+    same = os.path.isfile(root) and open(root, "rb").read() == open(MANIFEST, "rb").read()
+    check(same, "recomplauncher.json at the repo root is byte-identical to installer/recomplauncher.json")
 
 # ---- schema (optional, local copy only)
 sp = os.environ.get("KZ2_RL_SCHEMA", "")

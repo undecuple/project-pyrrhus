@@ -1,0 +1,149 @@
+KZ2 patch 6118 (ENHANCEMENT, opt-in KZ2_VALVE_KEY_RATCHET=1; off by default): the keyboard tilt keys work a valve
+as a ratchet, so a roll from Z to X with the grab held no longer turns the valve back.
+
+Cause (analysis by the Codex lane, branch codex/valvekb 0c2d3345, docs/in-progress/valve-keyboard.md and
+tools/runtime/test_valve_keyboard.py; from code reading, not yet seen in play): patch 6060's pad_kb_tilt gives the
+grab (L1 + R1) with either tilt key, so rolling from one key to the other keeps the grab held. The valve
+(ValveRep update @0x00125BF0) turns by the change of its hand angle while the grab is held, so the return stroke
+undoes the drive stroke: from 180 deg, four Z/X rolls go 180 -> 110 -> 180. The demolition charge needs the opposite:
+both directions under the grab (its two arm windows), which is why 6060 holds the grab across a roll.
+
+Change:
+- libs/input/pad_keybinds.h: pad_kb_tilt_ratchet (pure). On a valve the first key of a grab session is the drive
+  side; a roll to the other key drops the injected grab while the stick still takes the hand back, a roll back takes
+  it again; both keys up or the reader going quiet ends the session (the next key may start in either direction).
+  Not a valve: pad_kb_tilt's result, poll by poll. Physical grab keys still count as before.
+- libs/input/cellPad.c: pad_motion_tilt_kind(kind, hand_deg), called by the title port's motion hook with the
+  reader it identified from the getter's caller (lr 0x00119CFC charge, 0x00127288 valve) and the controller's hand
+  angle; KZ2_VALVE_KEY_RATCHET=1 (read once, one line when on) routes the tilt keys through the ratchet. With
+  KZ2_MOTION_LOG=1 each drop and re-grab logs "[keys] valve ratchet: grab dropped, return stroke / grab taken again,
+  drive stroke (drive left|right, stick X n, hand +-d.dd deg)"; the "[keys] tilt" change line says "no grab (valve
+  return stroke)" while dropped. Unset or 0: 6060's path, unchanged.
+
+Not the literal "drop until the hand is back at neutral, then re-grab": with the key still held the hand goes on past
+neutral to the other side under the grab, so a steady Z/X roll gives back as much as it gains (the model in
+tools/runtime/test_valve_keyboard.py shows it). The drive side decides instead; the hand angle is logged at each
+change for the hand test.
+
+ASSUMPTION: dropping L1 + R1 mid-interaction does not end the valve use (the same release happens today when both
+tilt keys go up; when the game clears the use flag is not known, valve-keyboard.md).
+
+Verification: tools/runtime/test_valve_ratchet.sh (the helper: drive, drop, re-grab, session end, a charge reader
+identical to pad_kb_tilt poll by poll; a valve model driven by the helper: four Z/X rolls from 180 deg end at 180
+without and at 0 with the ratchet; wiring checks), tools/runtime/test_valve_keyboard.py (the Codex model, extended),
+tools/runtime/test_kb_tilt.sh unchanged and passing. Remote Windows build. Not run in the game.
+
+Written for this port; not taken from RPCS3 or any other emulator.
+
+diff -ruN a/libs/input/cellPad.c b/libs/input/cellPad.c
+--- a/libs/input/cellPad.c
++++ b/libs/input/cellPad.c
+@@ -129,6 +129,32 @@
+     const unsigned long long t = s_tilt_note_ms;
+     return t && GetTickCount64() - t < PAD_TILT_LIVE_MS;
+ }
++/* KZ2 patch 6118: which controller read the tilt last (1 charge, 2 valve; the motion hook knows it from the getter's
++ * caller) and its hand angle (hundredths of a degree, for the log), for the valve ratchet (pad_kb_tilt_ratchet). */
++static volatile int s_tilt_kind, s_tilt_hand_cdeg;
++void pad_motion_tilt_kind(int kind, float hand_deg)
++{
++    s_tilt_kind = kind;
++    s_tilt_hand_cdeg = (int)(hand_deg * 100.0f + (hand_deg < 0 ? -0.5f : 0.5f));
++}
++/* KZ2 patch 6118 (ENHANCEMENT, opt-in): KZ2_VALVE_KEY_RATCHET=1 makes the tilt keys a ratchet on a valve; unset or 0
++ * = patch 6060 as before. Read once. */
++static int pad_valve_ratchet_on(void)
++{
++    static int v = -1;
++    if (v < 0) {
++        const char* e = getenv("KZ2_VALVE_KEY_RATCHET");
++        v = e && e[0] == '1';
++        if (v) { printf("[keys] KZ2_VALVE_KEY_RATCHET=1: on a valve the tilt keys drop the grab on the return stroke\n"); fflush(stdout); }
++    }
++    return v;
++}
++static int pad_motion_log_on(void)   /* KZ2_MOTION_LOG=1 adds the stick, the tilt and the hand of every getter call; here also the valve ratchet lines */
++{
++    static int v = -1;
++    if (v < 0) { const char* e = getenv("KZ2_MOTION_LOG"); v = e && e[0] == '1'; }
++    return v;
++}
+ /* 6050: the keys' role table (pad_kb_roles.h), set by the title port while the player is on foot; used until
+  * s_kb_roles_until (GetTickCount64 ms), so it lapses by itself in menus. Read and written under s_kb_roles_lock. */
+ static unsigned short     s_kb_roles[16];
+@@ -613,15 +639,34 @@
+     {   /* 6060: the tilt keys: grab + full tilt, only while a valve or charge reads the tilt (after the roles: the
+          * grab is the game's L1 + R1 under every layout) */
+         static PadKbTilt tilt;
++        static PadKbRatchet ratchet;   /* 6118 */
+         static int said, last = -1;
+         unsigned char trx = 128; unsigned short tb = 0;
+-        const int on = pad_kb_tilt(&tilt, k->dirs, pad_motion_tilt_live(), &trx, &tb);
++        int on;
++        if (pad_valve_ratchet_on()) {   /* 6118: KZ2_VALVE_KEY_RATCHET=1, on a valve only */
++            int ev;
++            const int valve = s_tilt_kind == 2;
++            on = pad_kb_tilt_ratchet(&ratchet, k->dirs, pad_motion_tilt_live(), valve, &trx, &tb, &ev);
++            static int said_r;
++            if (ev && pad_motion_log_on() && said_r < 2000) {
++                const int h = s_tilt_hand_cdeg;
++                said_r++;
++                printf("[keys] valve ratchet: %s (drive %s, stick X %u, hand %s%d.%02d deg)\n",
++                       ev == 1 ? "grab dropped, return stroke" : "grab taken again, drive stroke",
++                       ratchet.drive == 1 ? "left" : "right", (unsigned)trx, h < 0 ? "-" : "+", (h < 0 ? -h : h) / 100,
++                       (h < 0 ? -h : h) % 100);
++                fflush(stdout);
++            }
++        } else
++            on = pad_kb_tilt(&tilt, k->dirs, pad_motion_tilt_live(), &trx, &tb);
+         if (on) { hs->buttons |= tb; hs->analog_rx = trx; }
+-        const int now = on ? trx : -1;
++        const int now = on ? trx | (tb ? 0 : 0x100) : -1;   /* 6118: + 0x100 = the injected grab is dropped */
+         if (now != last && said < 400) {   /* each change: tilt left / right / released */
+             said++; last = now;
+-            printf("[keys] tilt %s\n", now < 0 ? "off" : now ? "right: grab (L1+R1), right stick X 255"
+-                                                            : "left: grab (L1+R1), right stick X 0");
++            printf("[keys] tilt %s\n", now < 0 ? "off"
++                                       : now == 0x1FF ? "right: no grab (valve return stroke, patch 6118), right stick X 255"
++                                       : now == 0x100 ? "left: no grab (valve return stroke, patch 6118), right stick X 0"
++                                       : now ? "right: grab (L1+R1), right stick X 255" : "left: grab (L1+R1), right stick X 0");
+             fflush(stdout);
+         }
+     }
+diff -ruN a/libs/input/pad_keybinds.h b/libs/input/pad_keybinds.h
+--- a/libs/input/pad_keybinds.h
++++ b/libs/input/pad_keybinds.h
+@@ -434,6 +434,33 @@
+     return 1;
+ }
+ 
++/* KZ2 patch 6118 (ENHANCEMENT, opt-in KZ2_VALVE_KEY_RATCHET=1): the tilt keys on a valve, as a ratchet. A valve turns
++ * by the change of its hand angle while the grab is held (ValveRep update @0x00125BF0), so pad_kb_tilt's held grab
++ * across a roll from one tilt key to the other turns the valve back by the return stroke. On a valve
++ * (valve = the motion hook's last tilt reader was the valve controller, lr 0x00127288) the first side of a grab
++ * session is the drive side: strokes to it keep the injected grab; a roll to the other side drops the injected grab
++ * (only L1 + R1 of the tilt keys; physical grab keys still count) while the stick still takes the hand back, and a
++ * roll back to the drive side takes it again. Releasing both keys (or the valve going quiet) ends the session, so the
++ * next key starts a new one in either direction. A charge (valve = 0) gets pad_kb_tilt unchanged: its two arm windows
++ * need both directions under the grab. *ev: 0 nothing new, 1 grab dropped (return stroke), 2 grab taken again. */
++typedef struct { PadKbTilt t; unsigned char drive, dropped; } PadKbRatchet;   /* drive: 0 none, 1 left, 2 right */
++static inline int pad_kb_tilt_ratchet(PadKbRatchet* r, unsigned short dirs, int active, int valve, unsigned char* rx,
++                                      unsigned short* buttons, int* ev)
++{
++    const int on = pad_kb_tilt(&r->t, dirs, active, rx, buttons);
++    *ev = 0;
++    if (!on || !valve) { r->drive = 0; r->dropped = 0; return on; }
++    if (!r->drive) r->drive = r->t.side;
++    if (r->t.side != r->drive) {
++        *buttons = 0;
++        if (!r->dropped) { r->dropped = 1; *ev = 1; }
++    } else if (r->dropped) {
++        r->dropped = 0;
++        *ev = 2;
++    }
++    return 1;
++}
++
+ /* Write the bindings as the file's text. Returns the length (like snprintf; > n-1 = truncated). */
+ static int pad_kb_format(const PadKeybinds* kb, char* buf, size_t n)
+ {

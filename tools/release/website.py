@@ -12,7 +12,7 @@ docs/FEATURES.md), the requirements from docs/requirements.md, the release news 
 public/CHANGELOG.md (read whole; the page shows the newest entries), the version and download block from
 installer/VERSION and the CHANGELOG entry for it, and the screens from the public collection public/docs/screenshots/
 (SHOTS). public/site/style.css, plain.css and site.js are hand-written. The export ships public/ at the public repo's
-root, so the page lives at site/index.html and loads ../assets/ (banner) and ../docs/screenshots/. The version stands
+root, so the page lives at site/index.html and loads ../assets/hub/ (the logo and the hero backdrop) and ../docs/screenshots/. The version stands
 inside one-line `<!-- version -->...<!-- /version -->` spans, which tools/release/bump_version.py fills in the public
 repository where the page is not regenerated. The only script is the same-origin site.js (optional: the page is
 complete without it, every section shows and each thumbnail is a plain link); the only outside resource is the Google
@@ -307,9 +307,12 @@ def download_block(root, version, problems):
 
 UTIL = (("GitHub", REPO), ("Releases", REPO + "/releases"), ("Changelog", REPO + "/blob/main/CHANGELOG.md"),
         ("Issues", REPO + "/issues"))
-# The mark in the header: two slanted bars (our own; fills come from style.css).
-EMBLEM_SVG = ("<svg viewBox=\"0 0 64 40\" focusable=\"false\"><polygon class=\"e1\" points=\"10,0 34,0 24,40 0,40\"/>"
-              "<polygon class=\"e2\" points=\"40,0 64,0 54,40 30,40\"/></svg>")
+# The header's wordmark and the Home section's hero art: public/assets/hub/ (tools/release/hub_art.py --publish, the
+# RecompLauncher listing's art). The logo is an image inside the h1, whose text stays in the page (visually hidden);
+# the hero's backdrop is the text-free version, decorative (alt=""), with the Home text set over its left column.
+LOGO_IMG = ("<img class=\"wm-logo\" src=\"../assets/hub/logo.png\" width=\"1600\" height=\"240\" alt=\"\">")
+HERO_IMG = ("<img class=\"hero-bg\" src=\"../assets/hub/backdrop-plain.png\" "
+            "srcset=\"../assets/hub/backdrop-plain@2x.png 2x\" width=\"1920\" height=\"620\" alt=\"\">")
 
 
 def sections(root, problems):
@@ -338,18 +341,17 @@ def sections(root, problems):
     news = [e for e in entries(root) if e["date"]][:NEWS_N]
     secs = []
 
-    # Home: the banner, what this is, status, own-copy line, buttons.
+    # Home: the hero (what this is, status, buttons over the backdrop), then the own-copy line.
     secs.append(("top", "Home", DESC,
-                 "<img class=\"banner\" src=\"../assets/banner.png\" srcset=\"../assets/banner@2x.png 2x\" width=\"1280\" "
-                 "height=\"320\" alt=\"Project Pyrrhus: Killzone 2 PC\">\n"
+                 "<div class=\"hero\">\n" + HERO_IMG + "\n"
                  "<p class=\"lead\">A native Windows x64 port of the 2009 PS3 game, made by static recompilation: the "
                  "game's PowerPC and SPU code is translated to C ahead of time and compiled into a PC program; graphics "
                  "go through Direct3D 12. No emulator runs at play time.</p>\n"
                  f"<p class=\"headline\">Status: <strong>{esc(headline)}</strong></p>\n"
-                 "<p class=\"note\">You need your own copy of the game. This project ships no game code, data, assets or "
-                 "keys.</p>\n"
                  f"<p class=\"btns\"><a class=\"btn\" href=\"#status\">See the status</a><a class=\"btn alt\" "
-                 f"href=\"{REPO}\">Source on GitHub</a></p>\n"))
+                 f"href=\"{REPO}\">Source on GitHub</a></p>\n</div>\n"
+                 "<p class=\"note\">You need your own copy of the game. This project ships no game code, data, assets or "
+                 "keys.</p>\n"))
 
     # Screens, newest first. Each thumbnail is a plain link to the image; site.js turns it into the viewer.
     g = ["<div class=\"gallery\" data-group=\"screens\">\n"]
@@ -540,8 +542,9 @@ def render(root, problems):
         cta = "<a class=\"cta-box\" href=\"#install\"><b>Install</b>not released yet</a>"
     w = [head(" (work in progress)", True, "style.css", "site.js")]
     w.append("<body>\n<a class=\"skip\" href=\"#panel\">Skip to the content</a>\n<div id=\"app\">\n"
-             "<header id=\"head\">\n<div class=\"logo\"><span class=\"emblem\" aria-hidden=\"true\">" + EMBLEM_SVG + "</span>"
-             "<div class=\"wm\"><p class=\"tag\">Killzone 2 PC port</p><h1>Project<span>Pyrrhus</span></h1></div>"
+             "<header id=\"head\">\n<div class=\"logo\">"
+             "<div class=\"wm\"><p class=\"tag\">Killzone 2 PC port</p><h1><span class=\"vh\">Project Pyrrhus</span>"
+             + LOGO_IMG + "</h1></div>"
              "<span class=\"sticker\">Work in progress</span></div>\n<ul class=\"util\">"
              + "".join(f"<li><a href=\"{esc(h)}\">{t}</a></li>" for t, h in UTIL)
              + "<li><a class=\"plainlink\" href=\"plain.html\">Plain page</a></li></ul>\n" + cta + "\n</header>\n"

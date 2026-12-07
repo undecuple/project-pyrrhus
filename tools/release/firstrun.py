@@ -2273,6 +2273,39 @@ def _interrupt(*_):
     raise KeyboardInterrupt()
 
 
+def check_page(r, ctx, a, ask, out):
+    """Install stage (c): the check page's CHECK lines (install_check.py) before any build step, for the launcher's
+    prepare stage and the log. The install folder and the system (CPU AVX/FMA3, Direct3D 12) stop the build here when
+    wrong: nothing later catches them before the build or the game fails. The three inputs go on to the check step,
+    whose FAIL lines and questions stay as they are. Items marked WARN ("may still work"): the console (--interactive)
+    asks before the build; --accept-warnings (or a run with no one to ask: the setup asked on its own check page)
+    continues. -> None to go on, else the exit code."""
+    try:
+        import install_check as ic
+        slots = ic.run(ctx.iso or ctx.dump, ctx.update, ctx.eboot, ctx.root, manifest=ic.default_manifest(),
+                       toolkit_cmake=ic.default_toolkit_cmake(ctx.root))
+    except Exception as e:   # the check page never stops the build by failing itself; the check step still runs
+        r.emit(f"# check page: not run ({type(e).__name__}: {e})")
+        return None
+    for line in ic.check_lines(slots):
+        r.emit(line)
+    bad = [s for s in slots if s["slot"] in ("folder", "system") and s["state"] in ("wrong", "missing")]
+    if bad:
+        return r.failed("check", *[f"{ic.LABELS[s['slot']]}: {s['reason']}" for s in bad])
+    warns = [s for s in slots if s["state"] == "warn"]
+    if warns and a.interactive and not a.accept_warnings and not a.check_first:   # check_first: the setup's page asked
+        for s in warns:
+            print(f"  [WARN] {ic.LABELS[s['slot']]}: {s['reason']}", file=out, flush=True)
+        try:
+            yes = ask("These items may still work, or may not. Continue with the build? [y/N] ").strip().lower()
+        except EOFError:
+            yes = ""
+        if yes not in ("y", "yes"):
+            return r.failed("quit", "Stopped before the build at the items marked WARN.")
+        r.emit("# check page: the player continued past the items marked WARN")
+    return None
+
+
 def main(argv=None, steps=None, out=sys.stdout, ask=input):
     ap = argparse.ArgumentParser(description=__doc__.split("\n\n")[0])
     ap.add_argument("--dump", default="")
@@ -2294,6 +2327,8 @@ def main(argv=None, steps=None, out=sys.stdout, ask=input):
                          "for folders only after a FAIL or when c is pressed")
     ap.add_argument("--portable", action="store_true")
     ap.add_argument("--bar", action="store_true")
+    ap.add_argument("--accept-warnings", action="store_true",
+                    help="continue past the check page's items marked WARN (\"may still work\") without asking")
     a = ap.parse_args(argv)
     if not a.dump and not a.interactive:
         ap.error("--dump is required (or --interactive)")
@@ -2374,6 +2409,10 @@ def main(argv=None, steps=None, out=sys.stdout, ask=input):
                           "current installer.")
             log.close()
             return rc
+    stop = check_page(r, ctx, a, ask, out0)
+    if stop is not None:
+        log.close()
+        return stop
     try:
         rc = r.run()
     except Exception as e:   # always end with a RESULT line: the Inno wizard waits for one

@@ -520,8 +520,9 @@ endif()
 #   - /bigobj on MSVC. A single lifted file routinely passes the 65,536-section
 #     limit of the default object format.
 #
-# KZ2 patch 6094 (from KZ3 patch 2236; an earlier change, fps-why 2026-11-24 R1, R2, R3, R6). Four opt-in options for the
-# lifted PPU sources, all default OFF = the flags above, unchanged. Each is its own A/B, judged on ppu-main's busy ms
+# KZ2 patch 6094 (from KZ3 patch 2236; an earlier change, fps-why 2026-11-24 R1, R2, R3, R6). Four options for the
+# lifted PPU sources. KZ2_PPU_ISA is ON by default since D79 (2026-12-02, the rounding check: MinGW's fmaf is wrong for
+# about a fifth of a hard input mix); the other three are default OFF = the flags above, unchanged. Each is its own A/B, judged on ppu-main's busy ms
 # per flip ([wacct] / a resolved profile), not fps.
 #   KZ2_PPU_ISA          -mfma -msse4.1 (keeps -ffp-contract=off: only the lifter's explicit fma()/fmaf() fuse).
 #                        Scalar fma/fmaf become one vfmadd; patch 6094's four-lane vmaddfp/vnmsubfp (ppu_vmx.h) turns
@@ -547,7 +548,7 @@ endif()
 # The [ppu-isa] boot line (ppu_isa_probe.cpp, built with these flags, against ppu_isa_ref.cpp built without FMA and
 # with an exact fmaf) says which were built in and whether the lifted code's fmaf/vmaddfp/vnmsubfp give the exact
 # bits on this machine (fma=64/64 is expected only with KZ2_PPU_ISA=ON: without it the count is MinGW's error).
-option(KZ2_PPU_ISA "lifted PPU sources with -mfma (needs AVX + FMA3)" OFF)
+option(KZ2_PPU_ISA "lifted PPU sources with -mfma (needs AVX + FMA3; default ON since D79)" ON)
 option(KZ2_PPU_ACC_INLINE "lifted PPU sources with always_inline guest accessors (-DPPU_ACC_ALWAYS_INLINE=1)" OFF)
 option(KZ2_PPU_CMODEL_SMALL "lifted PPU sources with -mcmodel=small on MinGW and the one-word store gate" OFF)
 option(KZ2_PPU_TRAMP_TEB "lifted PPU sources with -DPPU_TRAMP_TEB=1 (the TEB slot for g_trampoline_fn)" OFF)

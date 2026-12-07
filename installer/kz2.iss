@@ -214,6 +214,13 @@ Source: "{#Payload}\kz2-setup\release\rpcs3_locate.py"; DestDir: "{tmp}\vcheck";
 ; import and the page's encrypted-EBOOT test never ran)
 Source: "{#Payload}\kz2-setup\release\firstrun_check.py"; DestDir: "{tmp}\vcheck"; Flags: dontcopy
 Source: "{#Payload}\kz2-setup\release\eboot_sha256.json"; DestDir: "{tmp}\vcheck"; Flags: dontcopy
+; The check page before the build (install stage (c)): install_check.py with firstrun_check.py's
+; checks (iso9660.py reads a picked ISO), the payload's manifest.json (its deepest file, for the 260-character test)
+; and the toolkit's CMakeLists.txt (whether its source filter still drops paths with a "tests" folder: rc patch 2179)
+Source: "{#Payload}\kz2-setup\release\install_check.py"; DestDir: "{tmp}\vcheck"; Flags: dontcopy
+Source: "{#Payload}\kz2-setup\release\iso9660.py"; DestDir: "{tmp}\vcheck"; Flags: dontcopy
+Source: "{#Payload}\manifest.json"; DestDir: "{tmp}\vcheck"; Flags: dontcopy
+Source: "{#Payload}\ps3recomp\CMakeLists.txt"; DestDir: "{tmp}\vcheck"; DestName: "toolkit-CMakeLists.txt"; Flags: dontcopy
 ; The EBOOT page's version test reads firstrun_check's own table of known EBOOTs (size, SHA-256), not a copy of it
 Source: "{#Payload}\kz2-setup\release\eboot_sha256.json"; Flags: dontcopy
 ; run.cmd is the portable zip's entry point (firstrun.py --interactive); the installed copy uses the launcher
@@ -353,6 +360,12 @@ var
   SourcePage: TInputOptionWizardPage;
   RpcsPage, DumpPage, UpdatePage: TInputDirWizardPage;
   EbootPage: TInputFileWizardPage;
+  { the check page (install_check.py): every slot's state before the build; CheckState ok, warn, wrong or '' (the
+    helper gave no result: the build's first step checks the files) }
+  CheckPage: TWizardPage;
+  CheckMemo: TNewMemo;
+  CheckGoOn: TNewCheckBox;
+  CheckState: String;
   { Game paths used by the build: the pages' values, or what rpcs3_import.py found in the player's RPCS3 folder }
   DumpDir, UpdateDir, EbootFile, RpcsRoot: String;
   DumpInfo: TNewStaticText;
@@ -1464,6 +1477,19 @@ begin
     'folder (dev_hdd0\game\<title id>\USRDIR), made from your own copy. Not the disc''s PS3_GAME\USRDIR\EBOOT: ' +
     'that one is 1.01, and this release needs the 1.29 one. This project ships no decryption tools or instructions.');
   EbootPage.Add('EBOOT.elf:', 'ELF files (*.elf)|*.elf|All files|*.*', '.elf');
+  CheckPage := CreateCustomPage(EbootPage.ID, 'Check your files',
+    'Every file is checked before the build starts.');
+  CheckMemo := TNewMemo.Create(CheckPage);
+  CheckMemo.Parent := CheckPage.Surface;
+  CheckMemo.ReadOnly := True;
+  CheckMemo.ScrollBars := ssVertical;
+  CheckMemo.WordWrap := True;
+  CheckMemo.SetBounds(0, 0, CheckPage.SurfaceWidth, CheckPage.SurfaceHeight - ScaleY(28));
+  CheckGoOn := TNewCheckBox.Create(CheckPage);
+  CheckGoOn.Parent := CheckPage.Surface;
+  CheckGoOn.Caption := 'Continue past the items marked WARN (they may still work)';
+  CheckGoOn.SetBounds(0, CheckPage.SurfaceHeight - ScaleY(20), CheckPage.SurfaceWidth, ScaleY(20));
+  CheckGoOn.Visible := False;
   { Install over an earlier version: the folders picked last time (RegisterPreviousData) }
   { RPCS3 is offered first when its usual folder exists here (display only; rpcs3_import.py does the real search) }
   SourcePage.Values[0] := True;
@@ -1557,8 +1583,48 @@ begin
   if MemoTasksInfo <> '' then Result := Result + NewLine + NewLine + MemoTasksInfo;
 end;
 
+{ The check page: install_check.py on the picked files (or on the RPCS3 folder) and the install folder; its page
+  lines go into the memo, its status decides whether Next is allowed. No result = not blocked (the build's first step,
+  firstrun_check.py, checks the files anyway) and the memo says so. }
+procedure RunCheckPage;
+var
+  Lines: TArrayOfString;
+  ResFile, Params, V: String;
+  I: Integer;
+begin
+  CheckState := '';
+  CheckGoOn.Checked := False;
+  CheckGoOn.Visible := False;
+  CheckMemo.Lines.Clear;
+  V := ExpandConstant('{tmp}\vcheck\');
+  if VcheckExtracted then begin
+    ResFile := HelperResFile('install-check');
+    Params := '"' + V + 'install_check.py" --root "' + WizardDirValue + '" --manifest "' + V + 'manifest.json"' +
+      ' --toolkit-cmake "' + V + 'toolkit-CMakeLists.txt" --result-file "' + ResFile + '"';
+    if SourcePage.Values[0] and (Trim(RpcsPage.Values[0]) = '') then
+      Params := Params + ' --rpcs3 auto'
+    else if SourcePage.Values[0] then
+      Params := Params + ' --rpcs3 "' + RpcsPage.Values[0] + '"'
+    else
+      Params := Params + ' --dump "' + DumpPage.Values[0] + '" --update "' + UpdatePage.Values[0] + '" --eboot "' +
+        EbootPage.Values[0] + '"';
+    if RunHelper('install check', V + 'python\python.exe', Params, '', ResFile, 'Checking your files...', 180) and
+       LoadStringsFromFile(ResFile, Lines) then
+      for I := 0 to GetArrayLength(Lines) - 1 do begin
+        if Pos('status=', Lines[I]) = 1 then CheckState := Copy(Lines[I], 8, MaxInt);
+        if Pos('LINE ', Lines[I]) = 1 then CheckMemo.Lines.Add(Copy(Lines[I], 6, MaxInt));
+        if Pos('CHECK', Lines[I]) = 1 then Log('install check: ' + Copy(Lines[I], 1, Pos(' reason=', Lines[I] + ' reason=') - 1));
+      end;
+  end;
+  if CheckState = '' then
+    CheckMemo.Lines.Add('The check could not run here. The build''s first step checks your files and says what is ' +
+      'wrong, if anything.');
+  CheckGoOn.Visible := CheckState = 'warn';
+end;
+
 procedure CurPageChanged(CurPageID: Integer);
 begin
+  if CurPageID = CheckPage.ID then RunCheckPage;
   if (CurPageID = wpFinished) and BuildFailed then begin
     if BuildStopped then
       WizardForm.FinishedLabel.Caption := 'Project Pyrrhus is installed; the build was stopped. Start Project ' +
@@ -1581,7 +1647,7 @@ begin
   { Silent: the game pages are skipped, so Inno's own folder check never sees their empty fields (it refused the
     whole install: "You must enter a full path with drive letter", VM kit pre-flight); RunBuild reads /DUMP= etc. }
   if WizardSilent and ((PageID = SourcePage.ID) or (PageID = RpcsPage.ID) or (PageID = DumpPage.ID) or
-     (PageID = UpdatePage.ID) or (PageID = EbootPage.ID)) then begin
+     (PageID = UpdatePage.ID) or (PageID = EbootPage.ID) or (PageID = CheckPage.ID)) then begin
     Result := True;
     Exit;
   end;
@@ -1729,6 +1795,17 @@ begin
         'Then select the folder again and press Next to check again.', mbError, MB_OK);
       Result := False;
     end;
+  end else if CurPageID = CheckPage.ID then begin
+    if CheckState = 'wrong' then begin
+      MsgBox('Some items are marked FIX. Go Back, change them, and the check runs again. The build does not start ' +
+        'until they are fixed.', mbError, MB_OK);
+      Result := False;
+    end else if (CheckState = 'warn') and not CheckGoOn.Checked then begin
+      MsgBox('Some items are marked WARN: they may still work, or may not. Tick "Continue past the items marked ' +
+        'WARN" to go on, or go Back and change them.', mbInformation, MB_OK);
+      Result := False;
+    end else if CheckState = 'warn' then
+      Log('install check: the player continued past the items marked WARN');
   end else if CurPageID = EbootPage.ID then begin
     { A folder typed in: its EBOOT.elf, else its USRDIR\EBOOT.elf (as the first run's console question, Project Helghast v0.1.4) }
     D := AddBackslash(Trim(EbootPage.Values[0]));

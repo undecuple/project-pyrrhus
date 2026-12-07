@@ -109,6 +109,20 @@ The reason names the input and the path, so a disc and an update given the wrong
   The disc's own 1.01 EBOOT is refused: on the setup's EBOOT page (a silent install with `/EBOOT=` stops with the same
   text) and by the first-run check (E1). The message names the EBOOT this release needs (title id, version, region).
 
+## The check page
+
+Before the build starts, the setup shows one page with five lines: the disc dump, the 1.29 update, the decrypted EBOOT, the install folder, and the PC. Each line is `OK`, `WARN` (may still work) or `FIX`. A `FIX` line names the file or folder, says what is wrong and what to bring instead, for example:
+
+- "EBOOT.BIN at ... is still encrypted (SELF). The setup needs EBOOT.elf decrypted from your own 1.29 update."
+- "The update at ... is 1.27 of BCES00081. The setup needs 1.29 for the same region as your disc (BCUS98116)." (Another
+  version of your own region's update is a WARN: "The port is built and tested for 1.29; other versions are untested
+  and may fail.")
+- "Wrong game: the disc dump at ... is ... (its title id), not Killzone 2."
+- "The ISO at ... is encrypted.", a OneDrive install folder, an install folder under a folder named `tests` (the build's toolkit would leave out its own sources), or a folder so long that the deepest file would pass Windows' 260-character limit.
+- The PC: no AVX or FMA3 in the CPU, or no Direct3D 12 graphics device.
+
+Go Back, change the item, and the page checks again. The build starts only when every line is `OK`, or when you tick "Continue past the items marked WARN". The portable zip's console prints the same lines and asks before the build. Tested: the US disc (BCUS98116) with its 1.29 update; the European, Asian and Japanese discs are accepted but untested. The archive check (A1) is not on this page: it reads the whole 6.5 GiB archive, so it runs as the build's first step.
+
 ## What the first-run check can print
 
 The first step of the build prints one line per check: `OK`, `WARN` or `FAIL`, then a code. A `FAIL` stops the setup.
@@ -129,7 +143,7 @@ A `WARN` lets it go on. The full log is next to the installer (or in the install
 | D3 | OK / FAIL | The game archive is missing, too small, does not start with `PSAR` (not an archive, or still encrypted), or its parts have a gap (the missing part is named) | Copy or dump the disc again; check that all parts `.66600`, `.66601`, ... are there |
 | A1 | OK / WARN / FAIL | The archive is compared with the known archive of the disc's region (it reads the whole archive once; the result is kept, so later starts do not read it again). OK: it matches. WARN: it differs (a damaged or changed copy, or a printing of the disc not seen yet), or it could not be compared. FAIL: it is another region's archive, so the dump mixes two discs | If the game does not start or stops while loading, copy or dump the disc again; for a FAIL, dump one disc again, all of it |
 | U0 | WARN / FAIL | No update folder was given (WARN), or it was not found (FAIL) | Pick the update folder |
-| U1 | OK / WARN / FAIL | FAIL: the update's `PARAM.SFO` is missing or unreadable, its title id is not the disc's (another region's update: both are named), or it is the disc's own (category DG: the disc's `PS3_GAME` folder was given as the update). WARN: its version is not 01.29 | Pick the 1.29 update folder of the disc's region |
+| U1 | OK / WARN / FAIL | FAIL: its `PARAM.SFO` is missing or unreadable, its title id is not the disc's (another region's update: both are named), or it is the disc's own (category DG: the disc's `PS3_GAME` folder was given as the update). WARN: its version is not 01.29 | Pick the 1.29 update folder of the disc's region |
 | U2 | OK / FAIL | `USRDIR/EBOOT.BIN` is missing in the update folder | Pick the folder that holds `PARAM.SFO` and `USRDIR` |
 | U3 | OK / FAIL | `USRDIR/added_data_ps3.psarc` is missing or does not start with `PSAR`, or the `USRDIR/patch_data_ps3` folder is missing: the update's data would be missing | Use a complete update folder |
 | E1 | OK / WARN / FAIL | FAIL: no decrypted `EBOOT.elf` was found; "This EBOOT is an encrypted SELF, not an ELF"; "This file is not a PS3 executable"; or "This EBOOT is Killzone 2 1.01 ..., the disc's own version" (or another known version). Each FAIL names the EBOOT this release needs, such as "Killzone 2 1.29 (BCUS98116, US)". WARN: an unknown size | Pick the decrypted EBOOT of the 1.29 update, from the update's `USRDIR` folder |

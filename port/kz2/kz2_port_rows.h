@@ -51,16 +51,24 @@ static const char* const UPSCALE_INI[2] = { "off", "fsr1" };
 static const char* const UPSCALE_SHOWN[2] = { "OFF", "FSR 1" };
 static const char* const VSYNC_INI[2] = { "off", "on" };
 static const char* const VSYNC_SHOWN[2] = { "OFF", "ON" };
+static const char* const ISCALE_INI[2] = { "1", "2" };
+static const char* const ISCALE_SHOWN[2] = { "1X 720P", "2X 1440P" };
 
 /* fov: vertical degrees of the first-person view without zoom; the game's own value is 45 (frustum setter 0x3D9640,
  * the Camera's FieldOfView; kz2_ppu_overrides.cpp). upscale + sharpness: rsx_upscale (patch 6051, KZ3 2145).
  * vsync: the host Present's interval (patch 6054, KZ3 2103: off = interval 0 with tearing where DXGI allows it; on =
- * the old vsync present, the default). */
+ * the old vsync present, the default). internal_scale (ENHANCEMENT, issue #55): live-draw's internal resolution, 1x
+ * (the game's own 1280x720, the default) or 2x per axis (patches 2300-2302 and 6090; patch 6117 takes this row's value
+ * when RSX_INTERNAL_SCALE is unset). Read once at live-draw start, so "next start". The label is kept to the length of
+ * SKIP INTRO (NEXT START), the longest label seen on the page live, so it stays clear of the value column
+ * at x 250; ASSUMPTION: "RESOLUTION" with the values 1X 720P / 2X 1440P reads as the internal resolution. */
 static const Row kz2_port_rows[] = {
     { "fov", "PcFov", "FIELD OF VIEW", RANGE, 45.0, 75.0, 1.0, 45.0, 0, nullptr, nullptr, 0, "display.ini", "display", "fov" },
     { "upscale", "PcUpscale", "UPSCALING", CHOICE, 0.0, 1.0, 1.0, 0.0, 0, UPSCALE_INI, UPSCALE_SHOWN, 2, "display.ini", "display", "upscale" },
     { "sharpness", "PcSharpness", "SHARPNESS", RANGE, 0.0, 2.0, 0.1, 0.2, 1, nullptr, nullptr, 0, "display.ini", "display", "sharpness" },
     { "vsync", "PcVsync", "VSYNC", CHOICE, 0.0, 1.0, 1.0, 1.0, 0, VSYNC_INI, VSYNC_SHOWN, 2, "display.ini", "display", "vsync" },
+    { "internal_scale", "PcInternalScale", "RESOLUTION (NEXT START)", CHOICE, 0.0, 1.0, 1.0, 0.0, 0, ISCALE_INI, ISCALE_SHOWN, 2, "display.ini", "display",
+      "internal_scale" },
     { "skip_intro", "PcSkipIntro", "SKIP INTRO (NEXT START)", CHOICE, 0.0, 1.0, 1.0, 0.0, 0, VSYNC_INI, VSYNC_SHOWN, 2, "display.ini", "display", "skip_intro" },
 };
 static const int NROWS = (int)(sizeof kz2_port_rows / sizeof kz2_port_rows[0]);
@@ -236,6 +244,35 @@ struct State {
 };
 
 inline void defaults(State* s) { for (int i = 0; i < NROWS; i++) s->v[i] = kz2_port_rows[i].def; }
+
+/* internal_scale also takes 1x / 2x (the forms RSX_INTERNAL_SCALE takes, rsx_iscale_parse_switch), in the ini too */
+inline std::string scale_text(const std::string& text)
+{
+    std::string s = trim(text);
+    if (s.size() == 2 && (s[1] == 'x' || s[1] == 'X')) s.resize(1);
+    return s;
+}
+
+/* The UPSCALING row's text while this run renders above 1x (live_scale = rsx_live_draw_internal_scale): FSR 1 is
+ * refused there (patch 6090, ld_up_get), so a chosen FSR 1 is shown as not in effect. The choice itself is kept and
+ * saved; it applies again in a run at 1x. */
+inline std::string upscale_shown(const std::string& text, unsigned live_scale)
+{
+    if (live_scale <= 1u || text == "?" || ieq(text, UPSCALE_SHOWN[0])) return text;
+    return text + " (OFF AT " + std::to_string(live_scale) + "X)";
+}
+
+/* A command's reply as the page shows it: the row text of "show/set/cycle upscale" through upscale_shown, any other
+ * reply unchanged ("get" answers the slider and choice index, never text). */
+inline std::string shown_at_scale(const std::string& cmd, const std::string& reply, unsigned live_scale)
+{
+    const size_t a = cmd.find_first_not_of(' '), e = cmd.find(' ', a);
+    if (a == std::string::npos || e == std::string::npos) return reply;
+    const std::string verb = cmd.substr(a, e - a);
+    const size_t b = cmd.find_first_not_of(' ', e), f = b == std::string::npos ? b : cmd.find(' ', b);
+    if (b == std::string::npos || cmd.substr(b, f == std::string::npos ? std::string::npos : f - b) != "upscale") return reply;
+    return verb == "show" || verb == "set" || verb == "cycle" ? upscale_shown(reply, live_scale) : reply;
+}
 
 /* "get ID" -> the value as the slider takes it (choice: its index); "show ID" -> the row's text; "set ID V" -> the
  * new text; "cycle ID" (choice) -> the next choice's text; "reset" -> "ok". *changed gets the indices of the rows whose

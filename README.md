@@ -120,6 +120,7 @@ Nothing, unless you ask: the port starts no connection of its own. The optional 
 
 - **Controls:** a keyboard and mouse, or a pad through SDL3 (PlayStation, Xbox and other pads SDL3 recognises; Windows' XInput is the fallback). Only the DualShock 4 has been hand-tested (2026-10-22). Xbox, DualSense and other pads are untested.
 - **Settings files:** `keybinds.ini` and `gameplay.ini` are in `%APPDATA%\Project Pyrrhus`, or next to `kz2.exe` in the portable zip. `gameplay.ini` is created with its defaults on the first start, and an existing one is never changed.
+- **Display and graphics you can set today:** window mode (borderless, the default for a new install; windowed; or fullscreen) in the installer, the portable zip's first run or the Start menu entry "Display", and Alt+Enter while playing. In the game's Options > Display: field of view (45-75), upscaling (Off or FSR 1) and its sharpness, Resolution (next start) and Skip intro. The game renders at the PS3's 1280x720 by default; Resolution 2X 1440P renders at twice that per axis (experimental, FSR 1 off then; see [known issues](docs/KNOWN_ISSUES.md)). **Not yet:** other resolutions or a quality menu (#55).
 - More: [features](docs/FEATURES.md) and [accessibility](docs/ACCESSIBILITY.md).
 
 <p align="center"><img src="assets/divider-rule.png" width="900" alt=""></p>

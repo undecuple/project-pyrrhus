@@ -149,3 +149,7 @@ nix develop .#re --command python3 tools/runtime/test_macos_run_sandbox.py
 nix develop .#re --command python3 tools/runtime/test_guest_fiber_pool.py
 nix develop .#re --command python3 tools/runtime/test_metal_pso_archive.py
 nix develop .#re --command python3 tools/runtime/test_metal_lighting.py
+nix develop .#re --command python3 tools/release/test_install_check.py
+nix develop --command tools/sandbox.sh -- tools/runtime/test_gv_write_watch.sh
+nix develop --command tools/sandbox.sh -- tools/spu/test_ovl_exact_region.sh
+nix develop .#re --command python3 tools/spu/test_plugin_regions.py

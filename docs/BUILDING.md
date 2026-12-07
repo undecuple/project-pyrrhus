@@ -122,6 +122,8 @@ Step 4's `tools/build-kz2.sh` then finds the FFmpeg headers in `work/ffmpeg-win/
 `kz2.exe`. Configuring `port/kz2` by hand needs `-DKZ2_FFMPEG_INCLUDE_DIR=<folder holding libavcodec/avcodec.h>`:
 without it CMake stops, because the game would build without its movies. `-DKZ2_ALLOW_NO_FFMPEG=ON` builds without
 them on purpose (black movie pictures, no 5.1 sound; `build-kz2.sh` does this, with a warning, when it finds no headers). Keep the three text files with them if you pass the DLLs on (LGPL).
+`-DKZ2_PPU_ISA=OFF` builds the lifted PPU code without hardware fused multiply-add (on by default since it rounds
+as the PS3 does; off goes back to the software routine, which is less exact).
 
 ## Running
 
@@ -145,6 +147,8 @@ There is no ini file for the program itself. It reads these environment variable
 | `KZ2_COVER_TOGGLE` | `1`: a tap of the cover button takes cover and a second tap (or a sprint or jump) leaves it. Default `0`: hold to take cover, as in the original. |
 | `KZ2_PROMPTS` | Button prompt symbols: `ps3`, `ps4`, `xbox` or `keyboard`. Unset: chosen from the pad in use. |
 | `KZ2_DISPLAY` | `borderless`, `windowed` or `fullscreen`. Unset: the game's `display.ini` decides; with no `display.ini` a new install starts borderless (Alt+Enter switches to a window and back). |
+| `RSX_INTERNAL_SCALE` | `1` renders at the game's own 1280x720, `2` (or `2x`) at twice that per axis (experimental; FSR 1 is off then). Unset: Options > Display's saved **Resolution (next start)** choice (`internal_scale` in `display.ini`) decides; the default is 1. Any other value renders at 1x. |
+| `KZ2_VALVE_KEY_RATCHET` | `1` (opt-in, not yet tried in the game): at a valve the tilt keys work like a ratchet (the first key held turns, rolling to the other key lets go of the grab). Default off: both keys hold the grab, as before. |
 | `KZ2_SKIP_INTRO` | `0` shows the opening movie page, `1` starts at the main menu. Unset: Options > Display's saved **Skip intro (next start)** choice decides; the default is off. |
 | `KZ2_MOUSE_MOUNTED` | `0` turns mouse look off on mounted guns and the EXO's camera (on by default while mouse look is on). |
 | `KZ2_AUDIO_STEREO` | `1`: the game is told the sound output is stereo and makes its own stereo mix (headphones, stereo speakers). `0`: it is told 5.1 and the port folds its 5.1 mix down to stereo, as up to 0.1.14. Unset: `gameplay.ini` `[audio] stereo` decides; its default `auto` is `0` in this version. |

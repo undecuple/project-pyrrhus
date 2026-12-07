@@ -92,9 +92,10 @@ If something does not start, see [TROUBLESHOOTING.md](TROUBLESHOOTING.md). If yo
 - **Laptops with two graphics chips:** the game now asks Windows for the high-performance GPU first and logs every
   adapter it found and the one it chose (#13). This is not yet confirmed on a hybrid laptop. If the game still runs on
   the integrated chip, set `kz2.exe` to High performance in Windows' graphics settings and tell us in #13.
-- **Internal resolution 2x is experimental and environment-only** (`RSX_INTERNAL_SCALE=2`, issue #55; unset or `1`
-  renders as before). There is no menu row, only 1x and 2x exist, and FSR 1 is switched off while it is on (the
-  UPSCALING row has no effect). The game itself still sees its own 1280x720: whatever it composes on the SPUs from a
+- **Internal resolution 2x is experimental** (issue #55): Options > Display > **Resolution (next start)**, 2X 1440P,
+  saved as `internal_scale = 2` under `[display]` in `display.ini`, or `RSX_INTERNAL_SCALE=2` for one run (the variable
+  wins over the saved choice; 1X 720P, the default, renders as before). It takes effect at the next start. Only 1x and
+  2x exist, and FSR 1 is switched off while 2x is on (the UPSCALING row then shows "FSR 1 (OFF AT 2X)"). The game itself still sees its own 1280x720: whatever it composes on the SPUs from a
   surface copied back to memory (its post-processing chain) is at that resolution and expanded. Checked on native
   Windows 11 only: scripted to the main menu and one hand-play session, with no artefacts seen; frame cost on the same
   scene is not measured yet.
@@ -130,7 +131,12 @@ If something does not start, see [TROUBLESHOOTING.md](TROUBLESHOOTING.md). If yo
 - **Valves and demolition charges (SIXAXIS):** without a motion sensor, hold L1 and R1 as the game asks. Push the right stick to one side (more than half way) and then the other.
   - A controller with a working accelerometer (DualShock 3/4, DualSense through SDL3) tilts as on the PS3. The real motion sensor reaches the game (the loading screen tilts).
   - `motion = off` in `gameplay.ini` always uses the stick. A pad reached over XInput has no motion sensors, so the stick is used.
-  - With a keyboard, hold Z (or X) at the valve or charge, then switch to the other key (`tilt_left` / `tilt_right` in `keybinds.ini`).
+  - With a keyboard, hold Z (or X) at the valve or charge (`tilt_left` / `tilt_right` in `keybinds.ini`).
+  - **Known problem with the keyboard at valves:** both tilt keys also hold the grab (L1 and R1), so switching from one
+    key to the other can turn a valve back. Some players cannot pass the first level's valve this way.
+    Found in the code, not yet checked in play. A test fix is in, off by default: with `KZ2_VALVE_KEY_RATCHET=1` the
+    first key you hold at a valve is the turning side, and rolling to the other key lets go of the grab while the hand
+    goes back, so the valve turns a step each time you roll back (charges are unchanged). Not yet tried in the game.
   - A pad whose gyro reaches Windows only through a DSU (cemuhook) server can tilt for real. Examples are DS4Windows, DualSenseX, a Steam Deck or a phone DSU app. Set `dsu_port = on` (port 26760) or the server's port in `gameplay.ini`.
   - DSU is off by default and talks only to 127.0.0.1. It was tested only against a fake server on the same computer, not a real one. The direction of the tilt is not yet checked; both directions are used.
   - Not yet played through a valve or charge in the game, nor a full play-through of the second mission.

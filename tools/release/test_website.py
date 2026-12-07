@@ -120,7 +120,10 @@ def main():
         expect("<script>" not in page and "&lt;script&gt;" in page, "detail text not escaped")
         expect(f'href="{website.REPO}/blob/main/docs/a.md"' in page, "relative link not a GitHub URL")
         expect("<strong>it</strong>" in page and "<code>x</code>" in page, "inline Markdown not rendered")
-        expect('src="../assets/banner.png"' in page and "../assets/banner@2x.png 2x" in page, "banner missing")
+        expect('src="../assets/hub/backdrop-plain.png"' in page and "../assets/hub/backdrop-plain@2x.png 2x" in page
+               and '<div class="hero">' in page, "hero backdrop missing")
+        expect(re.search(r'<h1><span class="vh">Project Pyrrhus</span><img class="wm-logo" src="\.\./assets/hub/logo\.png"'
+                         r'[^>]* alt=""></h1>', page) is not None, "header: logo image in the h1 with its text kept")
         expect("(D4)" not in page and "<td>6 cores</td>" in page and "Basis" not in page, "requirements table wrong")
         expect(page.count("<figure class=\"tile\"") == len(website.SHOTS) and page.count("class=\"shot\"") == len(website.SHOTS)
                and page.index(website.SHOTS[-1][1]) < page.index(website.SHOTS[0][1])

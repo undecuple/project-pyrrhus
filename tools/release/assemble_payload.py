@@ -91,6 +91,8 @@ TOOLKIT = "work/ps3recomp-patched"   # repo-relative, "/" like the other sources
 RULES = [
     ("tools/release/firstrun.py", "kz2-setup/release/firstrun.py", "file", {}),
     ("tools/release/firstrun_check.py", "kz2-setup/release/firstrun_check.py", "file", {}),
+    # the check page before the build (install stage (c)): firstrun.py's CHECK lines and the setup's check page
+    ("tools/release/install_check.py", "kz2-setup/release/install_check.py", "file", {}),
     ("tools/release/version_check.py", "kz2-setup/release/version_check.py", "file", {}),
     ("tools/release/launch.py", "kz2-setup/release/launch.py", "file", {}),
     ("tools/release/support.py", "kz2-setup/release/support.py", "file", {}),   # launch.py --support-package

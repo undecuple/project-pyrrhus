@@ -9,8 +9,8 @@
      (chain-internal), other SPU images' GETs, walker texture binds, watch faults by threads without a hook (a CPU
      reader) or by the walker outside a bind;
   4. the sync timeline of a few frames: user commands, guest sync points, write-backs, the first/last post job, parks;
-  5. stale reads (issue #88): post GETs of a surface the GPU wrote with no write-back since (first GPU write, kind 10,
-     then a GET before any write-back, SPU PUT or watched store of the page).
+  5. stale reads (issue #88): approximate post GET counts by 4 KiB page (first GPU write, kind 10, then a GET
+     before any write-back, SPU PUT or watched store of the page).
 
 The DMA events exist only in the sampled frame pairs (KZ2_POST_MAP_EVERY): the page analysis (2, 3) runs per sampled
 window (consecutive frames that have DMA events), each from a clean state; --bin reads KZ2_POST_MAP_OUT's binary file
@@ -239,7 +239,12 @@ def analyse(thr, ev, frames=3, out=sys.stdout):
                 continue
             lab = None
             if k == 14:
-                lab = 'sync-point caller exe+0x%x (draw engine: site %d)' % (a, a)
+                # Kind 14 has no producer field. Patch 6115 sends site 1 or 2;
+                # patch 7015 sends a Windows walker caller offset.
+                if a in (1, 2):
+                    lab = 'sync-point draw engine: site %d' % a
+                else:
+                    lab = 'sync-point walker caller exe+0x%x' % a
             elif k == 11:
                 lab = 'write-back 0x%08X %dx%d' % (a, c & 0xFFFF, c >> 16)
             elif k == 10:
@@ -256,9 +261,9 @@ def analyse(thr, ev, frames=3, out=sys.stdout):
         p('    counts: ' + ', '.join('%s %d' % kv for kv in sorted(seen.items())))
 
     # 5. stale reads (issue #88, runtime 2026-11-30): a post GET (>= MIN bytes) of a page whose last surface event
-    # is a first GPU write (kind 10) with no write-back (11), SPU PUT (2) or watched store (90, write) after it: the SPU
-    # read guest bytes the GPU had not written back. Over the whole stream (a kind 10 is sent once per write-back cycle,
-    # so its state carries across frames).
+    # is a first GPU write (kind 10) with no write-back (11), SPU PUT (2) or watched store (90, write) after it.
+    # Watch faults record an address without a store size. Sharing a page can flag a neighboring GET or hide a
+    # stale GET after an unrelated write. State carries across frames: kind 10 is sent once per write-back cycle.
     def pages_of(ea, sz):
         return range(ea >> 12, ((ea + max(sz, 1) - 1) >> 12) + 1)
     state, stale_jobs, stale_src, stale_frames, clean = {}, collections.Counter(), collections.Counter(), set(), 0
@@ -282,7 +287,7 @@ def analyse(thr, ev, frames=3, out=sys.stdout):
             else:
                 clean += 1
     nst = sum(stale_jobs.values())
-    p('\n5. stale reads: %d post GETs read a surface the GPU wrote with no write-back since (%d clean), in %d frames' % (
+    p('\n5. stale reads (approximate, 4 KiB pages): %d post GETs flagged (%d unflagged), in %d frames' % (
         nst, clean, len(stale_frames)))
     for j, n in stale_jobs.most_common():
         p('  %-16s %d' % (j, n))
@@ -290,7 +295,8 @@ def analyse(thr, ev, frames=3, out=sys.stdout):
         p('    surface 0x%08X x%d' % (s, n))
     return {'inputs': {k: dict(v) for k, v in wr.items()}, 'outputs': {k: dict(v) for k, v in rd.items()},
             'other_readers': sum(cpu.values()),
-            'stale': {'gets': nst, 'clean': clean, 'frames': len(stale_frames), 'by_job': dict(stale_jobs),
+            'stale': {'granularity_bytes': 4096, 'approximate': True,
+                      'gets': nst, 'clean': clean, 'frames': len(stale_frames), 'by_job': dict(stale_jobs),
                       'surfaces': {'0x%08X' % s: n for s, n in stale_src.items()}}}
 
 

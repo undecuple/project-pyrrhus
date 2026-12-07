@@ -99,10 +99,10 @@ int main()
        "slider ranges");
     ok(e.find("<_i name=\"itemPcUpscale\" c=\"_Medium\" p=\",174,620,29\" g=\"5\" h=\"static://script.optionsmenuscript.PcCycle_upscale\"") !=
            std::string::npos, "UPSCALING row cycles");
-    ok(e.find("<_i name=\"itemResetDisplaySettings\" c=\"_Medium\" p=\",319,620,29\" g=\"9\"") != std::string::npos &&
-           e.find("<_i: name=\"!\" g=\"9\" /> <_l: name=\"!\" g=\"1\" />") != std::string::npos, "SET TO DEFAULT moves down to y 319, g 9");
-    ok(e.find("<_l name=\"listDisplaySettings\" c=\"_Normal\" p=\"16,14,620,348\"") != std::string::npos, "list grows to 348");
-    ok(e.find("<_l name=\"listControlSettings\" c=\"_Normal\" p=\"16,14,620,203\" g=\"10\"") != std::string::npos, "later ids move by 5");
+    ok(e.find("<_i name=\"itemResetDisplaySettings\" c=\"_Medium\" p=\",348,620,29\" g=\"10\"") != std::string::npos &&
+           e.find("<_i: name=\"!\" g=\"10\" /> <_l: name=\"!\" g=\"1\" />") != std::string::npos, "SET TO DEFAULT moves down to y 348, g 10");
+    ok(e.find("<_l name=\"listDisplaySettings\" c=\"_Normal\" p=\"16,14,620,377\"") != std::string::npos, "list grows to 377");
+    ok(e.find("<_l name=\"listControlSettings\" c=\"_Normal\" p=\"16,14,620,203\" g=\"11\"") != std::string::npos, "later ids move by 6");
     ok(e.find("UpdateVolume(sliderMusicVolume)\")\r\ngBrowser:GetTagByName(\"sliderPcFov\"):SetOnChange(\"optionsmenuscript.PcSet_fov\")\r\n") !=
            std::string::npos, "slider change applies live");
     ok(e.find("function InitOptionSettings()\r\nPcInit()\r\n") != std::string::npos &&

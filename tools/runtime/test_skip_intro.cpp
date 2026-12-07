@@ -6,6 +6,8 @@ static int applied;
 extern "C" void kz2_fov_set(double) { applied++; }
 extern "C" void rsx_upscale_live_set(int, float) { applied++; }
 extern "C" void rsx_live_draw_set_vsync(int) { applied++; }
+extern "C" void rsx_live_draw_set_internal_scale(unsigned) { applied++; }
+extern "C" unsigned rsx_live_draw_internal_scale(void) { return 1u; }
 extern "C" int kz2_skip_intro_enabled(void);
 extern "C" int kz2_port_settings_cmd(const char*, char*, size_t);
 static void check(bool ok, const char* text) { if (!ok) { fprintf(stderr, "FAIL skip-intro: %s\n", text); exit(1); } }

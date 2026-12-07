@@ -1,0 +1,77 @@
+gcm/live-draw: the internal resolution scale also comes from the Display page (display.ini internal_scale); the
+environment switch still wins for one run.
+
+Purpose (issue #55; a public listing marks the port as having problems because players cannot pick a resolution):
+patch 6090 made 2x work but only through RSX_INTERNAL_SCALE. The port now has an INTERNAL RESOLUTION row on the
+Display page (port/kz2/kz2_port_rows.h, kz2_port_settings.cpp) saved as [display] internal_scale = 1 | 2. ENHANCEMENT,
+off by default: an absent key, 1, or no port call renders as before.
+
+Change (libs/video/rsx_live_draw.c):
+- rsx_live_draw_set_internal_scale(s): the saved choice, 1 or 2 (anything else is taken as 1). The port calls it
+  before rsx_live_draw_init, from its display.ini load.
+- ld_iscale_requested(): when RSX_INTERNAL_SCALE is unset or empty, the scale is the saved choice; logged as
+  "[iscale] internal scale 2x (display.ini internal_scale, experimental) ..." or "[iscale] internal scale 1x". When
+  the variable is set it is parsed exactly as in 2301/6090 (a refused value renders at 1x). Still read once, at
+  live-draw start, so the row takes effect at the next start.
+- rsx_live_draw_internal_scale(): the live scale of this run (1 until live-draw starts), so the page can show that
+  UPSCALING has no effect while 2x is on.
+- The "[upscale] ... refused" line names the internal scale instead of the variable, since it may come from the ini.
+- Non-Windows stubs for both functions (set: nothing; get: 1).
+
+Verification: tools/runtime/test_internal_scale_map.sh (the variable is still read once and parsed by the header) and
+tools/runtime/test_internal_scale_setting.sh (the port side: ini read, environment override, default). MinGW-w64
+-fsyntax-only of rsx_live_draw.c. No game run in this patch.
+
+Written for this port; not taken from RPCS3 or any other emulator.
+
+--- a/libs/video/rsx_live_draw.c
++++ b/libs/video/rsx_live_draw.c
+@@ -85,6 +85,8 @@
+ void rsx_live_draw_pso_await_totals(unsigned long long* n, unsigned long long* us) { *n = 0; *us = 0; }   /* patch 2124 */
+ void rsx_live_draw_set_scaling(int s, int f) { (void)s; (void)f; }
+ void rsx_live_draw_set_vsync(int on) { (void)on; }   /* patch 6054 */
++void rsx_live_draw_set_internal_scale(unsigned s) { (void)s; }   /* patch 6117 */
++unsigned rsx_live_draw_internal_scale(void) { return 1u; }      /* patch 6117 */
+ u32  rsx_live_draw_get_frames(void) { return 0; }
+ void* rsx_live_draw_get_present_thread_handle(void) { return NULL; }
+ u32  rsx_live_draw_get_last_draws(void) { return 0; }
+@@ -380,6 +382,14 @@
+  * readback and NV0039 copy is downsampled to the native size on the way out, guest uploads are expanded on the way
+  * in, and occlusion counts are divided by the scale squared (ld_is_down, ld_is_up_rows, ld_is_count, patch 2302).
+  * FSR 1 is off while it is on (ld_up_get). Known limits: docs/KNOWN_ISSUES.md. */
++/* KZ2 patch 6117, ENHANCEMENT (issue #55): the player's saved choice, the Display page's INTERNAL RESOLUTION row
++ * ([display] internal_scale = 1 | 2 in display.ini, port/kz2/kz2_port_settings.cpp). The port sets it before
++ * rsx_live_draw_init; it is read once, at live-draw start, so a change on the page takes effect at the next start.
++ * RSX_INTERNAL_SCALE, when set and not empty, still wins for the run (a refused value renders at 1x, as before). */
++static unsigned g_ld_iscale_setting = 1u;
++void rsx_live_draw_set_internal_scale(unsigned s) { g_ld_iscale_setting = s >= 1u && s <= RSX_ISCALE_SWITCH_MAX ? s : 1u; }
++/* The live scale of this run (1 until live-draw starts): the Display page shows UPSCALING as not in effect above 1. */
++unsigned rsx_live_draw_internal_scale(void) { return g_ld_iscale.x; }
+ static rsx_iscale_grid ld_iscale_requested(void)
+ {
+     static int read;
+@@ -387,6 +397,15 @@
+     if (!read) {
+         read = 1;
+         const char* e = getenv("RSX_INTERNAL_SCALE");
++        if (!e || !*e) {   /* KZ2 patch 6117: no switch, so the saved choice */
++            req.x = req.y = g_ld_iscale_setting;
++            if (!rsx_iscale_grid_is_native(req))
++                fprintf(stderr, "[iscale] internal scale %ux (display.ini internal_scale, experimental): host targets at %ux the "
++                                "guest's size, the game sees its own\n", (unsigned)req.x, (unsigned)req.x);
++            else
++                fprintf(stderr, "[iscale] internal scale 1x\n");
++            return req;
++        }
+         const rsx_iscale_status st = rsx_iscale_parse_switch(e, &req);
+         if (st != RSX_ISCALE_OK)
+             fprintf(stderr, "[iscale] RSX_INTERNAL_SCALE=\"%s\" is not 1 or 2: rendering at 1x\n", e);
+@@ -18025,7 +18044,7 @@
+         static int said_be = RSX_UPSCALE_NONE;
+         if (be != said_be) {
+             said_be = be;
+-            fprintf(stderr, "[upscale] %s refused: RSX_INTERNAL_SCALE=%u renders above the guest's resolution already "
++            fprintf(stderr, "[upscale] %s refused: internal scale %ux renders above the guest's resolution already "
+                             "(the two do not combine yet); upscaling off\n",
+                     rsx_upscale_backend_name((rsx_upscale_backend)be), (unsigned)g_ld_iscale.x);
+         }

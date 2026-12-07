@@ -7,8 +7,12 @@
  *   upscale,
  *   sharpness  -> rsx_upscale_live_set (patch 6051, from KZ3 patch 2145: FSR 1 at present, off = no pass)
  *   vsync      -> rsx_live_draw_set_vsync (patch 6054, from KZ3 patch 2103: the Present interval, tearing when off)
+ *   internal_scale -> rsx_live_draw_set_internal_scale (patch 6117: read once at live-draw start, so the next start;
+ *                 while this run is above 1x the UPSCALING row shows FSR 1 as not in effect, kz2rows::upscale_shown)
  * Environment, for one run (never saved by itself; a change on the page still saves): KZ2_FOV=<vertical degrees>,
- * RSX_UPSCALE=fsr1|none, RSX_UPSCALE_SHARPNESS=0..2, KZ2_VSYNC=on|off.
+ * RSX_UPSCALE=fsr1|none, RSX_UPSCALE_SHARPNESS=0..2, KZ2_VSYNC=on|off, RSX_INTERNAL_SCALE=1|2 (also 1x|2x; the
+ * renderer reads it itself and it wins there), KZ2_SKIP_INTRO=0|1 (kz2_port_settings_parse; its
+ * envs table and ini_get line are also read by tools/coord/switch_inventory.py).
  * The page talks to it through kz2_menu_pages.cpp's bridge ("pc:<cmd>", kz2_port_settings_cmd); without the menu
  * feature (KZ2_MENU_PAGES=0) the values still load and apply. */
 #include <mutex>
@@ -21,10 +25,46 @@ extern "C" {
 void kz2_fov_set(double deg);                              /* kz2_ppu_overrides.cpp */
 void rsx_upscale_live_set(int backend, float sharpness);   /* libs/video/rsx_upscale.c (patch 6051) */
 void rsx_live_draw_set_vsync(int on);                      /* libs/video/rsx_live_draw.c (patch 6054) */
+void rsx_live_draw_set_internal_scale(unsigned s);         /* libs/video/rsx_live_draw.c (patch 6117) */
+unsigned rsx_live_draw_internal_scale(void);               /* the live scale of this run (patch 6117) */
 #ifdef _WIN32
 int pad_kb_sibling_path(const wchar_t* name, wchar_t* out, size_t n);   /* cellPad.c (patch 2095) */
 const char* kz2_log_path_w(const wchar_t* path, char* out, size_t n);   /* kz2_session_log.c */
 #endif
+}
+
+/* The start-up values: defaults, then display.ini's [display] keys, then the environment (get = getenv in the game,
+ * a fake in tools/runtime/test_internal_scale_setting.cpp). *env gets " VAR" for each variable used; returns the
+ * number of values refused (their row keeps the value before). */
+int kz2_port_settings_parse(kz2rows::State* st, const std::string& ini, const char* (*get)(const char*), std::string* env)
+{
+    kz2rows::defaults(st);
+    int bad = 0;
+    for (int i = 0; i < kz2rows::NROWS; i++) {
+        const kz2rows::Row& r = kz2rows::kz2_port_rows[i];
+        std::string v;
+        double d;
+        if (kz2rows::ini_get(ini, r.section, r.key, &v)) {
+            if (!strcmp(r.id, "internal_scale")) v = kz2rows::scale_text(v);
+            if (kz2rows::parse(r, v, &d)) st->v[i] = d; else bad++;
+        }
+    }
+    struct { const char* var; const char* id; } envs[] = { { "KZ2_FOV", "fov" }, { "RSX_UPSCALE", "upscale" }, { "RSX_UPSCALE_SHARPNESS", "sharpness" },
+                                                    { "KZ2_VSYNC", "vsync" }, { "RSX_INTERNAL_SCALE", "internal_scale" },
+                                                    { "KZ2_SKIP_INTRO", "skip_intro" } };
+    for (auto& e : envs) {
+        const char* s = get(e.var);
+        if (!s || !*s) continue;
+        const int i = kz2rows::find(e.id);
+        double d;
+        std::string sv = s;
+        if (!strcmp(e.id, "skip_intro") && (sv == "0" || sv == "1")) sv = sv == "1" ? "on" : "off";
+        if (!strcmp(e.id, "upscale") && kz2rows::ieq(sv, "none")) sv = "off";
+        if (!strcmp(e.id, "internal_scale")) sv = kz2rows::scale_text(sv);
+        if (kz2rows::parse(kz2rows::kz2_port_rows[i], sv, &d)) { st->v[i] = d; *env += std::string(" ") + e.var; }
+        else bad++;
+    }
+    return bad;
 }
 
 namespace {
@@ -42,6 +82,8 @@ void apply(int i)
     else if (id == "vsync") rsx_live_draw_set_vsync(g_st.v[i] >= 0.5 ? 1 : 0);
     else if (id == "upscale" || id == "sharpness")
         rsx_upscale_live_set(g_st.v[row("upscale")] >= 0.5 ? 1 : 0, (float)g_st.v[row("sharpness")]);   /* 1 = RSX_UPSCALE_FSR1 */
+    else if (id == "internal_scale")   /* patch 6117: read once, at live-draw start; a change on the page is for the next start */
+        rsx_live_draw_set_internal_scale(g_st.v[i] >= 0.5 ? 2u : 1u);
     /* skip_intro is saved now and consumed once at the next boot. */
 }
 
@@ -84,30 +126,9 @@ void load_locked(void)
 {
     if (g_loaded) return;
     g_loaded = true;
-    kz2rows::defaults(&g_st);
-    std::string shown;
+    std::string shown, env;
     const std::string ini = read_file("display.ini", &shown);
-    int bad = 0;
-    for (int i = 0; i < kz2rows::NROWS; i++) {
-        const kz2rows::Row& r = kz2rows::kz2_port_rows[i];
-        std::string v;
-        double d;
-        if (kz2rows::ini_get(ini, r.section, r.key, &v)) { if (kz2rows::parse(r, v, &d)) g_st.v[i] = d; else bad++; }
-    }
-    std::string env;
-    struct { const char* var; const char* id; } envs[] = { { "KZ2_FOV", "fov" }, { "RSX_UPSCALE", "upscale" }, { "RSX_UPSCALE_SHARPNESS", "sharpness" },
-                                                    { "KZ2_VSYNC", "vsync" }, { "KZ2_SKIP_INTRO", "skip_intro" } };
-    for (auto& e : envs) {
-        const char* s = getenv(e.var);
-        if (!s || !*s) continue;
-        const int i = row(e.id);
-        double d;
-        std::string sv = s;
-        if (!strcmp(e.id, "skip_intro") && (sv == "0" || sv == "1")) sv = sv == "1" ? "on" : "off";
-        if (!strcmp(e.id, "upscale") && kz2rows::ieq(sv, "none")) sv = "off";
-        if (kz2rows::parse(kz2rows::kz2_port_rows[i], sv, &d)) { g_st.v[i] = d; env += std::string(" ") + e.var; }
-        else bad++;
-    }
+    const int bad = kz2_port_settings_parse(&g_st, ini, [](const char* n) -> const char* { return getenv(n); }, &env);
     for (int i = 0; i < kz2rows::NROWS; i++) apply(i);
     std::string line;
     for (int i = 0; i < kz2rows::NROWS; i++)
@@ -139,7 +160,8 @@ extern "C" int kz2_port_settings_cmd(const char* cmd, char* out, size_t n)
     std::lock_guard<std::mutex> lk(g_mu);
     load_locked();
     std::vector<int> changed;
-    const std::string reply = kz2rows::command(&g_st, cmd ? cmd : "", &changed);
+    std::string reply = kz2rows::command(&g_st, cmd ? cmd : "", &changed);
+    reply = kz2rows::shown_at_scale(cmd ? cmd : "", reply, rsx_live_draw_internal_scale());   /* UPSCALING at 2x (patch 6090) */
     snprintf(out, n, "%s", reply.c_str());
     if (changed.empty()) return 1;
     for (int i : changed) apply(i);
@@ -167,9 +189,10 @@ extern "C" int kz2_display_ini_set3(const char* mode, const char* scaling, const
         t = "# Project Pyrrhus display settings (Alt+Enter toggles the mode; the Display page's port rows set fov, upscale, sharpness, vsync).\n"
             "# mode = windowed | borderless | fullscreen, scaling = fit | stretch, filter = bilinear | nearest, fov = 45..75 (vertical\n"
             "# degrees, 45 = the game's own), upscale = off | fsr1, sharpness = 0..2, vsync = on | off,\n"
-            "# skip_intro = off | on (next start). KZ2_SKIP_INTRO=0|1 overrides this for one run. KZ2_DISPLAY,\n"
-            "# KZ2_DISPLAY_SCALING, KZ2_DISPLAY_FILTER, KZ2_FOV, RSX_UPSCALE, RSX_UPSCALE_SHARPNESS, KZ2_VSYNC override them for\n"
-            "# one run.\n";
+            "# internal_scale = 1 | 2 (next start; 2 = experimental 2x rendering, upscale has no effect then),\n"
+            "# skip_intro = off | on (next start). KZ2_SKIP_INTRO=0|1 and RSX_INTERNAL_SCALE=1|2 override these for one run.\n"
+            "# KZ2_DISPLAY, KZ2_DISPLAY_SCALING, KZ2_DISPLAY_FILTER, KZ2_FOV, RSX_UPSCALE, RSX_UPSCALE_SHARPNESS, KZ2_VSYNC\n"
+            "# override the others for one run.\n";
     t = kz2rows::ini_set(t, "display", "mode", mode);
     t = kz2rows::ini_set(t, "display", "scaling", scaling);
     t = kz2rows::ini_set(t, "display", "filter", filter);

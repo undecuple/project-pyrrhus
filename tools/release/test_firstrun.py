@@ -380,7 +380,7 @@ def main():
         root12, dl12 = os.path.join(t12, "root"), os.path.join(t12, "dl")
         os.makedirs(root12)
         os.makedirs(dl12)
-        answers = iter([os.path.join(t12, "nope"), d12, u12, "", "n", "y", "xbox", "fullscreen", ""])
+        answers = iter([os.path.join(t12, "nope"), d12, u12, "", "n", "y", "xbox", "fullscreen", "", "y"])
         asked = []
 
         def ask(q):
@@ -393,6 +393,10 @@ def main():
         check(rc == 0 and "not found" in o and "OK   E1" in o and "Done in" in o and "[" + "#" * 30 + "]" in o
               and "PROGRESS " not in o, f"12 interactive build: rc {rc} {o[-400:]!r}")
         check(any("Decrypted EBOOT" in q and "EBOOT.elf" in q for q in asked), "12 EBOOT default offered")
+        lg12 = open(os.path.join(dl12, "kz2-firstrun.log"), encoding="utf-8").read()
+        check(asked[-1].startswith("These items may still work") and "CHECK slot=disc state=warn" in lg12
+              and "CHECK-RESULT state=warn" in lg12 and "[WARN] Disc dump" in o,
+              f"12 check page: CHECK lines in the log, the WARN items shown and asked before the build {asked[-1:]}")
         ini = open(os.path.join(root12, "kz2-install.ini")).read()
         check("portable = 1" in ini and "check_updates = 0" in ini and "layout = modern" in ini and "prompts = xbox" in ini and "mode = fullscreen" in ini and "prepare" not in ini, f"12 kz2-install.ini: {ini!r}")
         lg = open(os.path.join(dl12, "kz2-firstrun.log")).read()

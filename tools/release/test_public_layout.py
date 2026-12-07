@@ -66,6 +66,8 @@ with tempfile.TemporaryDirectory() as tmp:
         if os.path.isfile(os.path.join(REPO, f)):
             os.makedirs(os.path.dirname(os.path.join(exp, d)) or exp, exist_ok=True)
             shutil.copy2(os.path.join(REPO, f), os.path.join(exp, d))
+    # export-public.sh's root copy of the RecompLauncher manifest (its "Check your file" tool reads it there)
+    shutil.copy2(os.path.join(REPO, "installer", "recomplauncher.json"), os.path.join(exp, "recomplauncher.json"))
     check(not os.path.exists(os.path.join(exp, "public")) and os.path.isfile(os.path.join(exp, "README.md"))
           and public_layout.layout(exp) == "public"
           and public_layout.public_path(exp, "docs/TROUBLESHOOTING.md") == os.path.join(exp, "docs", "TROUBLESHOOTING.md"),

@@ -1446,6 +1446,21 @@ def main(argv=None):
         return 1 if bad else 0
     if not a.dump:
         ap.error("--dump is required")
+    r, a.dump, a.update, _ = collect(a.dump, a.update, a.eboot, a.root, a.build, a.min_psarc_bytes, a.hashes,
+                                     a.psarc_hashes, a.skip_archive_hash, a.progress, a.target)
+    return finish(r, a)
+
+
+def collect(dump, update=None, eboot=None, root=None, build=None, min_psarc_bytes=MIN_PSARC_BYTES,
+            hashes=HASHES_FILE, psarc_hashes=PSARC_HASHES_FILE, skip_archive_hash=False, progress=False,
+            target="1.29"):
+    """Every input check in order (main's body, also used by install_check.py's check page). -> (Report, the dump
+    and update folders after resolve_dump / resolve_update, the EBOOT path that was checked); r.facts["reasons"]
+    holds the input reasons."""
+    import types
+    a = types.SimpleNamespace(dump=dump, update=update, eboot=eboot, root=root, build=build,
+                              min_psarc_bytes=min_psarc_bytes, hashes=hashes, psarc_hashes=psarc_hashes,
+                              skip_archive_hash=skip_archive_hash, progress=progress, target=target)
     r = Report()
     dump = resolve_dump(a.dump)
     if dump != a.dump:
@@ -1462,7 +1477,7 @@ def main(argv=None):
     if check_online_only(r, a.dump if os.path.exists(a.dump) else "",
                          a.update if a.update and os.path.isdir(a.update) else "", a.eboot or ""):
         r.facts["reasons"] = input_reasons(r, a.dump, a.update, a.eboot or "")
-        return finish(r, a)
+        return r, a.dump, a.update, a.eboot or ""
     if iso:
         check_dump_iso(r, a.dump, a.min_psarc_bytes)
     elif not os.path.isdir(a.dump):
@@ -1493,7 +1508,7 @@ def main(argv=None):
         elf = next((c for c in cand if os.path.isfile(c) and head(c, 4) == ELF_MAGIC), cand[0])
     check_eboot_elf(r, elf, a.target, a.update, a.hashes)
     r.facts["reasons"] = input_reasons(r, a.dump, a.update, elf)
-    return finish(r, a)
+    return r, a.dump, a.update, elf
 
 
 def finish(r, a):
