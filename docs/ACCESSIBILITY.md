@@ -13,10 +13,10 @@ early, experimental releases; the installer and Start menu entries below belong 
   hand; Xbox and DualSense pads have not been tried by hand yet.
 - **Keyboard.** The main menu has a Keyboard page that saves key choices to `keybinds.ini` (checked in scripted runs
   so far, not yet by hand). Mouse look is in, with its own sensitivity, zoomed sensitivity and inverted Y
-  (`gameplay.ini`, `[mouse]`); not yet tried by hand. The mouse wheel can be bound like a key: `WheelUp` and
+  (`gameplay.ini`, `[mouse]`); not yet tried by hand. In development builds after v0.1.14, the mouse wheel can be bound like a key: `WheelUp` and
   `WheelDown` in `keybinds.ini` (for example `triangle = Q, WheelDown` for next weapon), or scroll on the Keyboard
   page while it waits for a key; each notch is one press. Not yet tried in the game.
-- **Stereo sound.** On headphones or stereo speakers, `stereo = 1` under `[audio]` in `gameplay.ini` (or
+- **Stereo sound.** Development builds after v0.1.14 offer an optional stereo mix. On headphones or stereo speakers, `stereo = 1` under `[audio]` in `gameplay.ini` (or
   `KZ2_AUDIO_STEREO=1`) has the game make its own stereo mix instead of a 5.1 mix folded down to two channels, which
   keeps the rear reverb out of the dialogue. Off by default; not yet tried in the game by us.
 - **Crouch, cover and aim assist.** The port can make crouch and take cover toggles (tap to start, tap again to stop)
@@ -30,7 +30,7 @@ early, experimental releases; the installer and Start menu entries below belong 
 
 The button pictures the game shows can follow the pad in use (Auto) or be fixed to one set: PS3, PS4/PS5, Xbox or
 Keyboard. Pick it in the installer, in the portable zip's first run, with the Start menu entry "Button prompts", or
-in `keybinds.ini` under `[prompts]`. Known problem: in the PS4/PS5 set, the START and SELECT labels can show as boxes.
+in `keybinds.ini` under `[prompts]`. An earlier font issue made the PS4/PS5 START and SELECT labels show as boxes. The correction was checked in scripted runs.
 
 ## Display
 
@@ -43,7 +43,8 @@ in `keybinds.ini` under `[prompts]`. Known problem: in the PS4/PS5 set, the STAR
 - **Field of view** can be widened in Options > Display (45-75; 45 is the original), which can help with motion
   sickness. It changes first-person play only; cutscenes keep their framing.
 - **Motion blur** is off by default (it looks doubled below 30 frames per second); a switch turns it back on.
-- **Not yet:** the game's own brightness and display options menu.
+- **Upscaling and sharpness.** Options > Display has Off and FSR 1 choices and a sharpness setting.
+- **Gamma.** The game's gamma screen is available at first boot.
 
 ## Subtitles and text
 

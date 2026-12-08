@@ -28,9 +28,8 @@ missing part of the update) each have their fix in
   keep it in its own folder, and run the setup again over the same install folder (issue #57).
 - **A message about a link to your game files** (error 1392 or 183 in an older version's log, seen when the install
   folder was on a particular hard drive, issues #20 and #22): Windows refused the folder link the launcher used to make.
-  Since 0.1.5 the launcher tries the link before the long build, keeps the link and the game's caches under
-  `%LOCALAPPDATA%\Project Pyrrhus` when the install drive refuses it, and names the file system of each drive in its
-  message. Update to the newest version; installing on an NTFS drive outside OneDrive is the first thing to try.
+  Update to the current release. It reads the dump in place and keeps its writes in the install cache. An update
+  from 0.1.7 or earlier can still use the existing cache under `%LOCALAPPDATA%\Project Pyrrhus`.
 - **The game starts, then reads the main menu from the disc and crashes:** the update folder lacked
   `USRDIR\added_data_ps3.psarc` or the `USRDIR\patch_data_ps3` folder (issue #16). The setup and the launcher now refuse
   an update folder without them and say which is missing.
@@ -129,8 +128,9 @@ wireless, whether Steam is running, and attach the newest game log. A report tha
 - **The wrong graphics chip.** On a laptop with two, see the high-performance setting above.
 - **Other programs.** Speed varies with what else the computer is doing.
 
-**Open an issue when:** you want to add a data point. Use the performance issue template: CPU, graphics card, the newest
-game log from a slow session, and the scene.
+**Open an issue when:** you want to add a data point. Use the performance issue template. Include your CPU, graphics card, the scene
+and a support package from the slow session. If you cannot make one, attach the newest game log with personal
+details removed.
 
 ## Where the logs are, and what to attach to an issue
 
@@ -143,7 +143,7 @@ All of them are in the install folder (or the unpacked portable folder):
 | The launcher log | `logs\launcher.log` | one line per start: what it decided, the version, the build stamp, the Online choice |
 | The game log | `build\logs\kz2-<date>-<time>.log` (take the newest) | the game's own log of each session |
 
-**Or attach a support package.** "Make a support package" in the Start menu (in a portable folder: run
+**Attach a support package if possible.** "Make a support package" in the Start menu (in a portable folder: run
 `Project Pyrrhus.exe --support-package`) writes one zip to the `logs` folder and opens it: the three newest game logs,
 up to 10 crash reports, the first-run and launcher logs, your settings files and a short `facts.txt` (the port
 version, Windows version, processor, memory and free disk space). It holds text only, at most 20 MB, with your user
@@ -156,5 +156,6 @@ appear as `%USERPROFILE%`, `%APPDATA%`, `%LOCALAPPDATA%` or `<user>`); open the 
 before you post it, and replace anything left with `<user>`. Do not attach game files, decrypted binaries, saves or keys.
 
 **What to put in the issue:** the port version (`logs\launcher.log` has it), what you did and what you expected, your
-CPU and graphics card, whether it is a laptop with two graphics chips, and the newest log of the failing try. The
+CPU and graphics card, whether it is a laptop with two graphics chips, and a support package from the failing try.
+If you cannot make a package, attach the newest game log and any crash report with personal details removed. The
 [bug report template](https://github.com/undecuple/project-pyrrhus/issues/new/choose) asks for these.

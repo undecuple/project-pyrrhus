@@ -9,7 +9,7 @@ The setup needs three things from your own copy of Killzone 2. This page says wh
 | The disc dump | A folder that holds `PS3_GAME`, or a decrypted `.iso` file |
 | The 1.29 update | The update folder of your disc's region |
 | The decrypted 1.29 EBOOT | The file `EBOOT.elf`, made from that update |
-| Free disk space | About 7 GB more when the disc is an ISO, because its files are copied once into the install folder |
+| Free disk space | Allow room for a full disc copy when using an ISO. See [free-space estimates](requirements.md#hardware-to-build-the-port-yourself) |
 
 ## Steps
 
@@ -17,7 +17,7 @@ The setup needs three things from your own copy of Killzone 2. This page says wh
 2. **Check the update folder.** Open it. You should see `PARAM.SFO` next to `USRDIR`. On a PS3 or in RPCS3 it is `dev_hdd0/game/<the disc's title id>`, such as `dev_hdd0/game/BCUS98116`.
 3. **Check the EBOOT.** It must be `EBOOT.elf`, made from the update's `USRDIR/EBOOT.BIN`, not from the disc's. You should see a file that starts with the letters `ELF`. An encrypted file starts with `SCE`.
 4. **Run the setup and pick each input once.** Pick the folder or the file itself, not the drive that holds it. You should see the setup name the disc's title id under the folder.
-5. **Or let it search RPCS3.** If you play the game in the PS3 emulator RPCS3, choose "Use my RPCS3 install". The setup then finds all three in your RPCS3 folder. For installing the update and adding the game there, see RPCS3's documentation. You should see the three fields filled in.
+5. **Or let it search RPCS3.** If you play the game in the PS3 emulator RPCS3, choose "Use my RPCS3 install". Setup fills in the paths it finds and may ask before reading paths outside RPCS3. Pick any missing inputs yourself. For installing the update and adding the game there, see RPCS3's documentation.
 6. **Read the first-run check.** It prints one line per check. You should see `OK` for each. A `WARN` lets the setup go on, and a `FAIL` stops it. See [the check table](#what-the-first-run-check-can-print).
 
 With the RPCS3 folder left empty, the setup looks in these places:
@@ -57,10 +57,10 @@ disc is a console system update: the setup never reads it.
 | 1.29 update | The update folder of your disc's region (on a PS3 or in RPCS3 it is `dev_hdd0/game/<the disc's title id>`, such as `dev_hdd0/game/BCUS98116`; see [Regions](#regions)) | `PARAM.SFO` (U1) and `USRDIR/EBOOT.BIN` (U2). Also the update's own archive `USRDIR/added_data_ps3.psarc` and its folder `USRDIR/patch_data_ps3` (U3: without them the game stops at the main menu, so the check stops there) | The disc archive `data_ps3.psarc`: that one is only on the disc. Do not copy it into the update folder | `PARAM.SFO` sits next to `USRDIR`; its `APP_VER` is 01.29 |
 | Decrypted 1.29 EBOOT | The file `EBOOT.elf`, or the folder that holds it. It is made from the 1.29 update's `USRDIR/EBOOT.BIN` (in the update folder, for example `dev_hdd0/game/BCUS98116/USRDIR`; the 1.29 EBOOT is the same file in every region), not from the disc's `PS3_GAME/USRDIR/EBOOT.BIN` | A 64-bit PowerPC ELF file, not the encrypted `EBOOT.BIN` (E1) | The disc's EBOOT, which is version 1.01: the setup's EBOOT page refuses it and names the update's `USRDIR` folder, and the first-run check stops on it (E1) | The file starts with the letters `ELF`; an encrypted file starts with `SCE`. The 1.29 one is 16,455,144 bytes, the disc's 1.01 one 16,381,928 |
 
-**Pick the folder or the file itself, not the drive that holds it.** If drive `E:` holds `Killzone 2.iso`, pick
-`E:\Killzone 2.iso`; `E:\` alone is a dump only when `PS3_GAME` sits right on that drive. The update is the
-folder named after the disc's title id (such as `BCUS98116`), not the drive or the `dev_hdd0` folder above it. A drive picked by mistake fails D1 to D3 for the
-disc, or U1 and U2 for the update, even when the files on it are fine.
+**Pick the folder or the file that holds the input.** Setup can offer the sole ISO in a folder with no
+`PS3_GAME`. For the update, pick the folder named after the disc's title ID (such as `BCUS98116`) or
+select `dev_hdd0/game` and confirm the matching folder setup offers. If setup finds no match, pick the
+specific file or folder.
 
 When `USRDIR/EBOOT.elf` is already inside the update folder, the setup offers it as the EBOOT. When you give a folder
 instead of the file, the setup looks for `EBOOT.elf` in it and in its `USRDIR` folder, and says where it looked when it
@@ -87,9 +87,9 @@ The reason names the input and the path, so a disc and an update given the wrong
   or of `PS3_GAME/USRDIR` is taken as the folder above it. In the same way, a pick of the update's `USRDIR` folder is
   taken as the update folder.
 - **Decrypted ISO.** A disc image (`.iso`) that is already decrypted can be picked instead of a folder ("Browse for
-  ISO file" in the setup). The first-run check reads the disc inside it. Then its game files (about 7 GB) are copied
-  once into the install folder (`game/disc`). The build uses that copy, and the ISO itself is only read. The archive
-  check (A1) runs while the files are copied. An encrypted ISO is refused (I1), and so is a file that is not a
+  ISO file" in the setup). The first-run check reads the disc inside it. The setup copies its disc files once into
+  the install folder (`game/disc`). One native Windows portable build used 12.1 GiB for that copy and 13.9 GiB total.
+  The build uses the copy, and the ISO itself is only read. The archive check (A1) runs during the copy. An encrypted ISO is refused (I1), and so is a file that is not a
   readable ISO (I2). Uninstalling removes the copy, not the ISO.
 - **Split archive.** A dump copied to a FAT32 drive holds `data_ps3.psarc.66600`, `.66601`, ... instead of one
   `data_ps3.psarc`, because FAT32 cannot store a file over 4 GiB. The setup accepts the parts as they are. The numbers
@@ -168,4 +168,4 @@ The build can also stop later with a plain message (no code):
 ## More
 
 - [Building the port](BUILDING.md) lists what the whole build needs.
-- The [README](requirements.md) has the requirements in short.
+- See the [hardware and build requirements](requirements.md).

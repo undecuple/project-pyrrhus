@@ -16,7 +16,7 @@ or unfinished: [KNOWN_ISSUES.md](KNOWN_ISSUES.md).
 | 🔧 | **Performance:** in scripted runs, 23.3 frames/s over one 330 s run of the first level (2026-10-22) and a median of 32.6 frames/s in short turn-and-walk windows with the native post-processing (2026-10-29); the goal is the PS3's steady 30. Shaders compiled on first use pause the first minute of an area; a pipeline list cut those pauses in scripted runs, and the installer ships a starting list |
 | 🔧 | **In-level play by hand:** the first level was played with a DualShock 4 (2026-10-22, slow then); scripted runs reached the first fight, cover and checkpoint saves |
 | ✅ | **Update 1.29 as the base version:** the build targets it and reads its added archive and patch files; the patches' effect on the game data is not checked yet |
-| 🔧 | **Saves:** checkpoint saves are written in the first level; loading one back is not checked yet |
+| 🔧 | **Saves:** checkpoint saves are written in the first level. In-session restart was checked in one scripted section. Reload after relaunch and imported saves still need checks |
 | 🔧 | **Audio and movies:** menu and in-game sound and music play; the intro movie plays (the other 27 are not tried yet); sound is mixed down to stereo |
 | 🔧 | **Motion-control sections** (valves, charges) without motion sensors: the right stick now drives the game's valve and charge code (`motion = auto|on|off`); host-tested, not yet played through in the game |
 | 📋 | **The whole campaign, start to finish:** only the first level has been played so far |
@@ -27,8 +27,8 @@ or unfinished: [KNOWN_ISSUES.md](KNOWN_ISSUES.md).
 
 - 🔧 Windowed, borderless and exclusive fullscreen, chosen in the installer or the launcher, and Alt+Enter (tried under Proton only)
 - ✅ Motion blur off by default while the port runs below 30 frames/s, with a switch to turn it back on
-- ✅ Field of view (45-75), FSR 1 upscaling and its sharpness as rows on the game's own Display page (checked under Proton: field of view in play, FSR 1 in the menu only)
-- ✅ FSR 1 without the HUD (next version)
+- ✅ Field of view (45-75), FSR 1 upscaling and its sharpness as rows on the game's own Display page (checked in scripted play under Proton)
+- ✅ Since v0.1.8, FSR 1 upscales the scene before drawing the HUD at output resolution
 - 📋 Motion blur strength and bloom as settings on the same page
 - 📋 Widescreen and ultrawide: the view follows the window's shape, the HUD, menus and movies stay 16:9 and centred
 - 📋 60 frames/s as an option (some of the game's timing breaks above 30)
@@ -39,12 +39,12 @@ or unfinished: [KNOWN_ISSUES.md](KNOWN_ISSUES.md).
 - 🔧 Gamepads through SDL3: a DualShock 4 was played by hand, with its motion sensor; Xbox and DualSense pads are in the code, not yet tried by hand
 - 🔧 Button prompts for PlayStation 3, PlayStation 4/5, Xbox or keyboard, and an Original or Modern pad layout
 - 🔧 A Keyboard page in the main menu that saves key choices (checked in scripted runs only)
-- 🔧 **Keyboard and mouse** play: mouse look is in (scripted runs only); vehicles, mounted guns and a settings page to come
+- 🔧 **Keyboard and mouse** play: mouse look was checked in scripted runs. Development builds after v0.1.14 add mouse look for mounted guns and the EXO, pending gameplay testing. Other vehicles may still need a pad
 
 ## 4. Multiplayer  📋
 
 - ✅ Skirmish against bots, offline (one map checked in a scripted run; other maps and modes not checked yet)
-- 📋 Online Warzone through a self-hosted server only: no server is preset, and the port goes online only when you choose online play
+- 📋 Online Warzone through a self-hosted server is planned. The Online settings window saves a server choice for future use and defaults to Off
 - 📋 A two-player campaign (Killzone 2 on PS3 has none): feasibility first
 
 ## 5. Later  📋
@@ -64,5 +64,4 @@ Where each feature stands: [FEATURES.md](FEATURES.md).
 A playable first level first (frame rate, shader pauses on a first play, hand play), then the rest of the campaign, sound and the
 local-build installer; later PC display
 options, keyboard and mouse, and a stand-in for the campaign's motion-control sections. Gameplay changes stay optional.
-No dates are given: see the [release criteria](RELEASE-CRITERIA.md). Item by item, with what is done and
-what is planned: [ROADMAP.md](ROADMAP.md).
+See the [release criteria](RELEASE-CRITERIA.md).

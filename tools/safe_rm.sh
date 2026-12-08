@@ -7,9 +7,10 @@ set -euo pipefail
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd -P)"
 for p in "$@"; do
   : "${p:?empty path}"
-  p="${p%/}"
+  while [[ "$p" == */ ]]; do p="${p%/}"; done
+  [[ -n "$p" ]] || { echo "safe_rm: refusing '/' (empty after removing trailing slashes)" >&2; exit 1; }
   dir="$(dirname -- "$p")" leaf="$(basename -- "$p")"
-  [[ "$leaf" == "." || "$leaf" == ".." ]] && { echo "safe_rm: refusing '$p' (no . or ..)" >&2; exit 1; }
+  [[ -z "$leaf" || "$leaf" == "." || "$leaf" == ".." ]] && { echo "safe_rm: refusing '$p' (no . or ..)" >&2; exit 1; }
   logical="$(realpath -s -- "$dir")" physical="$(cd -- "$dir" 2>/dev/null && pwd -P)" || {
     echo "safe_rm: refusing '$p' (its folder does not exist)" >&2; exit 1; }
   [[ "$logical" == "$physical" ]] || { echo "safe_rm: refusing '$p' (its folder passes through a symlink: $physical)" >&2; exit 1; }

@@ -104,6 +104,62 @@ def hub_checks(tmp, nofonts, Image):
     publish_checks(tmp, nofonts, Image, hub, hd)
 
 
+def fail_closed_checks(tmp, nofonts, chk, main_fn, name, mpath, gen):
+    """--check fails closed (review 2026-12-07): without --allow-skip, missing fonts, missing Pillow and library versions
+    other than the manifest's are rc 1; with it a host without the fonts gets a hashes-only OK that says so; the
+    generate path (`gen`, a stand-in render into the same folders) refuses a manifest from other versions unless
+    --update-versions. `chk` is the --allow-skip check command."""
+    strict = [a for a in chk if a != "--allow-skip"]
+    good = mpath.read_bytes()
+    rc, msg = quiet(main_fn, strict)
+    check(rc == 1 and "fonts missing" in msg, f"{name}: --check without the fonts fails (no --allow-skip) {msg.strip()[:90]}")
+    rc, msg = quiet(main_fn, chk)
+    check(rc == 0 and "hashes only, render not compared" in msg and "fresh render identical" not in msg,
+          f"{name}: --allow-skip without the fonts says hashes only {msg.strip()[:90]}")
+    saved = sys.modules.get("PIL")
+    sys.modules["PIL"] = None          # `import PIL` raises ImportError
+    try:
+        rc, msg = quiet(main_fn, strict)
+        check(rc == 1 and "needs Pillow" in msg, f"{name}: --check without Pillow fails {msg.strip()[:90]}")
+        rc, msg = quiet(main_fn, chk)
+        check(rc == 0 and "SKIP" in msg, f"{name}: --check --allow-skip without Pillow skips {msg.strip()[:90]}")
+    finally:
+        if saved is None:
+            sys.modules.pop("PIL", None)
+        else:
+            sys.modules["PIL"] = saved
+    fake = tmp / "fakefonts"
+    fake.mkdir(exist_ok=True)
+    for fn in art.missing_fonts(fake):
+        (fake / fn).write_bytes(b"not a font")
+    strict_f = [str(fake) if a == str(nofonts) else a for a in strict]
+    for key in art.VERSION_KEYS:
+        m = json.loads(good)
+        old = m[key]
+        m[key] = "0.0.0-other"
+        mpath.write_text(json.dumps(m), encoding="utf-8")
+        rc, msg = quiet(main_fn, strict_f)
+        check(rc == 1 and f"{key} {old} is not the '0.0.0-other'" in msg,
+              f"{name}: --check refuses another {key} version, no byte compare skipped {msg.strip()[:100]}")
+        rc, msg = quiet(main_fn, chk)
+        check(rc == 0, f"{name}: a hashes-only --allow-skip run (no fonts) does not need the library versions")
+    m = json.loads(good)
+    del m["zlib"]
+    mpath.write_text(json.dumps(m), encoding="utf-8")
+    rc, msg = quiet(main_fn, strict_f)
+    check(rc == 1 and "zlib" in msg, f"{name}: a manifest without zlib is refused")
+    m = json.loads(good)
+    m["pillow"] = "0.0.0-other"
+    mpath.write_text(json.dumps(m), encoding="utf-8")
+    rc, msg = quiet(main_fn, gen)
+    check(rc == 1 and "pillow" in msg and json.loads(mpath.read_text())["pillow"] == "0.0.0-other",
+          f"{name}: rendering refuses a manifest from another Pillow {msg.strip()[:90]}")
+    rc, msg = quiet(main_fn, gen + ["--update-versions"])
+    check(rc == 0 and json.loads(mpath.read_text())["pillow"] == art.versions()["pillow"],
+          f"{name}: --update-versions renders and records the running versions {msg.strip()[:90]}")
+    mpath.write_bytes(good)
+
+
 def publish_checks(tmp, nofonts, Image, hub, hd):
     """hub_art.py --publish / --check: the published set (the chosen variant + the site's text-free backdrop 1x/2x),
     its manifest, and the committed set in public/assets/hub being current."""
@@ -132,7 +188,7 @@ def publish_checks(tmp, nofonts, Image, hub, hd):
     d2 = ImageStat.Stat(ImageChops.difference(big, plain)).mean
     check(max(diff) < 1.0 and max(d2) < 8.0, f"publish: same scene without text (right side {max(diff):.2f}), 2x matches "
           f"1x scaled ({max(d2):.2f})")
-    chk = ["--check", "--fonts", str(nofonts), "--public-out", str(pd), "--manifest", str(mp)]
+    chk = ["--check", "--allow-skip", "--fonts", str(nofonts), "--public-out", str(pd), "--manifest", str(mp)]
     rc, msg = quiet(hub.main, chk)
     check(rc == 0 and "OK" in msg, f"publish --check passes fresh {msg.strip()[:80]}")
     keep = (pd / "icon.png").read_bytes()
@@ -157,10 +213,13 @@ def publish_checks(tmp, nofonts, Image, hub, hd):
     mp.write_bytes(good)
     rc, _ = quiet(hub.main, chk)
     check(rc == 0, "publish --check passes again after the restores")
+    fail_closed_checks(tmp, nofonts, chk, hub.main, "hub.json", mp,
+                       ["--publish", "--stand-in-fonts", "--fonts", str(nofonts), "--public-out", str(pd),
+                        "--manifest", str(mp)])
     rc, _ = quiet(hub.main, ["--publish", "--stand-in-fonts", "--fonts", str(nofonts)])
     check(rc == 2, "publish: stand-in fonts refuse public/assets/hub and installer/art")
     if hub.HUB_MANIFEST.is_file():
-        rc, msg = quiet(hub.main, ["--check", "--fonts", str(nofonts)])
+        rc, msg = quiet(hub.main, ["--check", "--allow-skip", "--fonts", str(nofonts)])
         check(rc == 0, f"public/assets/hub --check {msg.strip()[:200]}")
     else:
         print("skip public/assets/hub not published yet")
@@ -243,7 +302,8 @@ def main():
         rc, _ = quiet(art.main, base)
         check(rc == 0 and first == {k.split("/", 1)[1]: v for k, v in snap().items()}, "same bytes on a re-run")
         # --check
-        chk = ["--check", "--fonts", str(nofonts), "--css", str(css), "--out", str(out), "--public-out", str(pub)]
+        chk = ["--check", "--allow-skip", "--fonts", str(nofonts), "--css", str(css), "--out", str(out),
+               "--public-out", str(pub)]
         rc, msg = quiet(art.main, chk)
         check(rc == 0 and "OK" in msg, f"--check fresh passes {msg.strip()}")
         p = out / "header-150.bmp"
@@ -284,6 +344,9 @@ def main():
         (out / "art.json").write_bytes(first["art.json"])
         rc, msg = quiet(art.main, chk)
         check(rc == 0, f"--check passes again after the restores {msg.strip()[:120]}")
+        fail_closed_checks(tmp, nofonts, chk, art.main, "art.json", out / "art.json",
+                           ["--stand-in-fonts", "--fonts", str(nofonts), "--css", str(css), "--out", str(out),
+                            "--public-out", str(pub)])
         css.write_text(css.read_text().replace(art.PAL["arc"], "#123456"), encoding="utf-8")
         rc, msg = quiet(art.main, chk)
         check(rc == 1 and "arc" in msg, "--check catches a palette colour gone from the stylesheet")
@@ -320,7 +383,7 @@ def main():
         hub_checks(tmp, nofonts, Image)
         # the committed art, when present, is current (files vs art.json; no fonts needed)
         if (art.OUT / "art.json").is_file():
-            rc, msg = quiet(art.main, ["--check", "--fonts", str(nofonts)])
+            rc, msg = quiet(art.main, ["--check", "--allow-skip", "--fonts", str(nofonts)])
             check(rc == 0, f"installer/art --check {msg.strip()[:200]}")
         else:
             print("skip installer/art not generated yet")

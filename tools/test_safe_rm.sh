@@ -14,5 +14,6 @@ ln -s "$T/real" "$T/link-dir"
 ! tools/safe_rm.sh "$T/link-dir/sub" 2>/dev/null && [[ -f "$T/real/sub/f" ]] && ok "path through a symlinked folder refused" || bad "through symlink"
 ! tools/safe_rm.sh "$OUT/keep" 2>/dev/null && [[ -f "$OUT/keep/f" ]] && ok "outside work/ refused" || bad "outside"
 ! tools/safe_rm.sh "$ROOT/work" 2>/dev/null && ok "work/ itself refused" || bad "work itself"
+mkdir -p "$T/cwd/f"; ( cd "$T/cwd" && ! "$ROOT/tools/safe_rm.sh" / 2>/dev/null && ! "$ROOT/tools/safe_rm.sh" // 2>/dev/null ) && [[ -d "$T/cwd/f" ]] && ok "'/' refused, cwd kept" || bad "slash empties to cwd"
 tools/safe_rm.sh "$T/real" && [[ ! -e "$T/real" ]] && ok "plain folder deleted" || bad "plain folder"
 (( fail == 0 )) && echo "PASS test_safe_rm" || { echo "FAIL test_safe_rm"; exit 1; }

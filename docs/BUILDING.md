@@ -11,11 +11,11 @@ There are two ways to get a build:
   compiler, behind one progress bar, with a full log. Download it from the
   [releases page](https://github.com/undecuple/project-pyrrhus/releases). The scripts and the installer definition are in this repository (`installer/`,
   `tools/release/`) and are tested without the game.
-- **A developer build from source with Nix**, described below. It is how the port is developed and tested today, on
-  Linux (see [Status](#status-of-the-linux-build)). macOS and Windows (inside WSL2) use the same commands but have not been tried (see
-  [Building on macOS](#building-on-macos) and [Building on Windows](#building-on-windows)).
+- **A developer build from source.** The Linux cross-build uses Nix (see [Status](#status-of-the-linux-build)).
+  The experimental [native macOS build](#building-on-macos) uses separate commands. The Linux cross-build has
+  not been tried in WSL2 (see [Building on Windows](#building-on-windows)).
 
-The port is early and partly playable: the first level can be played with a pad (see the [README](STATUS.md) and [KNOWN_ISSUES.md](KNOWN_ISSUES.md)).
+The port is early and partly playable: the first level can be played with a pad (see [Status](STATUS.md) and [KNOWN_ISSUES.md](KNOWN_ISSUES.md)).
 A build starts, shows the menus and draws the first level at 23-33 frames per second in our scripted runs under Proton (23.3 over one 330 s run on 2026-10-22, a median of 32.6 in short turn-and-walk windows on 2026-10-29; the PS3 runs it at 30).
 
 **Pinned versions:** the build uses ps3recomp **v0.18.0** (the `third_party/ps3recomp` submodule) with this project's
@@ -91,16 +91,23 @@ KZ2_BUILD_JOBS_MAX=4 nix develop .#win --command tools/sandbox.sh -- tools/build
 # Movie pictures and 5.1 sound need two more DLLs, see "Movie decoders (FFmpeg DLLs)" below.
 
 # 5. Run under Proton (hidden display, audio off; output in work/proton/NAME/). Not run in the build test above (untested here).
-nix develop --command tools/proton-test.sh --seconds 60 --name boot build/kz2-win/kz2.exe ./Game/PS3_GAME/USRDIR/EBOOT.elf
+# In this example the 1.29 update is in work/update and the disc dump is at Game.
+PS3_VFS_ROOT="Z:$PWD/Game" KZ2_UPDATE_DIR="Z:$PWD/work/update/USRDIR" \
+  nix develop --command tools/proton-test.sh --seconds 60 --name boot \
+  build/kz2-win/kz2.exe "\"Z:$PWD/work/bin/EBOOT-129.elf\""
 ```
 
 The build is the slow part: with four compiler jobs it took about 18 minutes (the lifts took 1 minute and
-30 seconds). Each lifted source chunk can take well over 1 GB of memory to compile. The
-SPU lift (3b) must be done before step 4: without `work/spu/lift/spu_workloads.c` the build does not include the
-lifted SPU code (`KZ2_SPU=0` also leaves it out).
+30 seconds). Each lifted source chunk can take well over 1 GB of memory to compile. Step 4 stops if the SPU lift
+from step 3b is missing. The developer opt-out `KZ2_SPU=0` produces a build that cannot run the game's SPU jobs.
 After a change to a patch, rerun step 2; the build refuses a patched recompiler that is older than the patch set.
 
-Step 5 uses GE-Proton from Steam's `compatibilitytools.d` by default (`--proton DIR` picks another). The program's
+Use the same 1.29 ELF for steps 3 and 5. With the ELF outside the disc layout, point `PS3_VFS_ROOT` at the
+folder holding `PS3_GAME` and `KZ2_UPDATE_DIR` at the update's `USRDIR`. Use paths visible inside the sandbox.
+
+Maintainer tests use GE-Proton11-7. The wrapper looks for `Proton-GE Latest` under Steam's `compatibilitytools.d`.
+Use `--proton DIR` to select another directory. In source checkouts after v0.1.14, the GPU sandbox passes through
+`/dev/ntsync` when present. Set `KZ2_NTSYNC=0` to use fsync as before. The program's
 output is in `work/proton/NAME/app/app_stdout.txt` and a screenshot in `work/shots/NAME.png`. Environment switches
 for logging and diagnostics are documented in the source where they are read (`getenv`).
 
@@ -133,7 +140,8 @@ as the PS3 does; off goes back to the software routine, which is less exact).
 kz2.exe path\to\EBOOT.elf
 ```
 
-There is no ini file for the program itself. It reads these environment variables (set them before starting):
+The game reads `display.ini`, `gameplay.ini` and `keybinds.ini`. Set these environment variables before starting to
+override supported settings for one run.
 
 | Variable | Meaning |
 |---|---|
@@ -142,7 +150,7 @@ There is no ini file for the program itself. It reads these environment variable
 | `PS3_HDD0_ROOT` | A `dev_hdd0` folder, only if your update sits in one. Optional. |
 | `PS3_EDAT_CACHE` | Where decrypted game files are cached. Optional. |
 | `KZ2_PAD_LAYOUT` | `original` (default) or `modern` pad buttons. |
-| `KZ2_AIM_ASSIST` | `auto` (default), `on` or `off`: the game's aim assist (slows and pulls the aim towards a target on the right stick). `auto` is on for a pad and the keyboard. Unset: `gameplay.ini` decides. |
+| `KZ2_AIM_ASSIST` | `auto` (default), `on` or `off`: the game's aim assist (slows and pulls the aim towards a target on the right stick). `auto` applies assist to stick aiming and drops it while the mouse is aiming. Unset: `gameplay.ini` decides. |
 | `KZ2_CROUCH_TOGGLE` | `1`: a tap of the crouch button crouches and a second tap stands (the game's own toggle option, which the game only offers online). Default `0`: hold to crouch, as in the original. |
 | `KZ2_COVER_TOGGLE` | `1`: a tap of the cover button takes cover and a second tap (or a sprint or jump) leaves it. Default `0`: hold to take cover, as in the original. |
 | `KZ2_PROMPTS` | Button prompt symbols: `ps3`, `ps4`, `xbox` or `keyboard`. Unset: chosen from the pad in use. |
@@ -150,20 +158,20 @@ There is no ini file for the program itself. It reads these environment variable
 | `RSX_INTERNAL_SCALE` | `1` renders at the game's own 1280x720, `2` (or `2x`) at twice that per axis (experimental; FSR 1 is off then). Unset: Options > Display's saved **Resolution (next start)** choice (`internal_scale` in `display.ini`) decides; the default is 1. Any other value renders at 1x. |
 | `KZ2_VALVE_KEY_RATCHET` | `1` (opt-in, not yet tried in the game): at a valve the tilt keys work like a ratchet (the first key held turns, rolling to the other key lets go of the grab). Default off: both keys hold the grab, as before. |
 | `KZ2_SKIP_INTRO` | `0` shows the opening movie page, `1` starts at the main menu. Unset: Options > Display's saved **Skip intro (next start)** choice decides; the default is off. |
-| `KZ2_MOUSE_MOUNTED` | `0` turns mouse look off on mounted guns and the EXO's camera (on by default while mouse look is on). |
-| `KZ2_AUDIO_STEREO` | `1`: the game is told the sound output is stereo and makes its own stereo mix (headphones, stereo speakers). `0`: it is told 5.1 and the port folds its 5.1 mix down to stereo, as up to 0.1.14. Unset: `gameplay.ini` `[audio] stereo` decides; its default `auto` is `0` in this version. |
+| `KZ2_MOUSE_MOUNTED` | In development builds after v0.1.14, `0` turns mouse look off on mounted guns and the EXO's camera (on by default while mouse look is on). |
+| `KZ2_AUDIO_STEREO` | In development builds after v0.1.14, `1`: the game is told the sound output is stereo and makes its own stereo mix (headphones, stereo speakers). `0`: it is told 5.1 and the port folds its 5.1 mix down to stereo, as up to 0.1.14. Unset: `gameplay.ini` `[audio] stereo` decides; its default `auto` is `0` in this version. |
 | `KZ2_LUA_UNWIND` | `0` restores the previous guest jump behavior for diagnosis. Leave unset for corrected protected Lua error handling. |
 
 The same three gameplay choices can be kept in `gameplay.ini` next to `keybinds.ini` (the installer and the launcher create it with the defaults when it is missing and never overwrite it; the game only reads it):
 `[gameplay]` then `aim_assist = auto|on|off`, `crouch_toggle = 0|1`, `cover_toggle = 0|1`. The variables win for one run.
-The sound output choice is there too: `[audio]` then `stereo = auto|0|1` (as `KZ2_AUDIO_STEREO`; `auto` follows this
+Development builds after v0.1.14 also read the sound output choice from that file: `[audio]` then `stereo = auto|0|1` (as `KZ2_AUDIO_STEREO`; `auto` follows this
 version's default, which is `0`).
 
 The installer and the portable zip set these for you. They keep their choices in `kz2-install.ini` in the install
-folder: `[install] portable` (1 keeps saves and settings in that folder), `[online] check_updates` (0 by default; the
-only network use, and it asks first) and `[controls] layout` (`original` or `modern`), `[controls] prompts` (as `KZ2_PROMPTS`, `auto` by default) and
+folder: `[install] portable` (1 keeps saves and settings in that folder), `[online] check_updates` (0 by default, downloads require approval) and `[controls] layout` (`original` or `modern`), `[controls] prompts` (as `KZ2_PROMPTS`, `auto` by default) and
 `[display] mode` (as `KZ2_DISPLAY`). The launcher in
-`installer/launcher/` reads that file and starts the game with the variables above.
+`installer/launcher/` reads that file and starts the game with the variables above. The optional DSU motion
+client connects only to loopback. See [Privacy](PRIVACY.md).
 
 ## Status of the Linux build
 
@@ -184,10 +192,11 @@ the beach fight (one 113 s window). They are one machine's numbers, not a requir
 
 The first bring-up's multi-second freezes came from first-seen Metal pipelines compiled synchronously on the FIFO
 thread and from a fully covered game window starving `nextDrawable`. Patch 2173 stores compiled pipelines in an
-`MTLBinaryArchive` beside the game's other writes (`PS3RECOMP_METAL_PSO_ARCHIVE`); patch 2178 keeps the walker off
+`MTLBinaryArchive` when you provide a file path in `PS3RECOMP_METAL_PSO_ARCHIVE`; patch 2178 keeps the walker off
 the compositor with a prefetching presenter thread and a bounded in-flight wait (`PS3RECOMP_METAL_PRESENT_WAIT_MS`,
 default 100 ms); patch 2179 builds new pipelines in the background (`PS3RECOMP_METAL_ASYNC_PSO=0` restores the
-synchronous build), and 2181-2184 record and prewarm them and keep the walker from waiting on them.
+synchronous build). By default, patch 2181 uses the pipeline record to prewarm the build workers. Patches
+2183-2185 change retry handling and locking.
 
 The native route uses Apple Clang and the toolkit's existing Metal backend with guest-shader translation, not
 Direct3D 12 or Proton. The guest runs on a 256 MiB-stack worker while the main thread services Cocoa. ARM64 builds
@@ -306,7 +315,7 @@ is under Proton on Linux; players report native Windows 11 play in issue #13.
    ```
 
    Pick paths on your machine; the EBOOT is the separate decrypted 1.29 `EBOOT.elf`, not the update's encrypted
-   `EBOOT.BIN`. On Windows 11 on 2026-11-12, a v0.1.12 portable payload with the Unreleased Lua receipt fix completed
+   `EBOOT.BIN`. On Windows 11 on 2026-11-12, a v0.1.12 portable payload with the Lua receipt fix that later shipped in v0.1.13 completed
    all seven steps in 665.2 seconds of recorded step time (about 668 seconds wall-clock). It selected 15 compiler
    jobs, spent 187 seconds compiling and passed the final build check. The packaged `Project Pyrrhus.exe` launcher
    then kept a game window running for a 30-second smoke and both closed normally; a separate 90-second direct smoke

@@ -23,8 +23,9 @@ Pillow = same bytes. --hub never writes into installer/art or public/ (drafts).
 Published (--publish; the storm variant, chosen 2026-12-02): public/assets/hub/ (exported as assets/hub/) holds
 cover.png, backdrop.png, logo.png, icon.png and the site hero's text-free backdrop-plain.png (1920x620) +
 backdrop-plain@2x.png (3840x1240; same scene, no frame, tag, title or tagline); installer/art/hub.json pins them
-(SHA-256, this script's and installer_art.py's hashes, fonts, Pillow/FreeType). --check: files vs hub.json, a stale
-generator, the 2 MB limit of the public export; with the fonts present a fresh render must be byte-identical.
+(SHA-256, this script's and installer_art.py's hashes, fonts, Pillow/FreeType/zlib). --check: files vs hub.json, a stale
+generator, the 2 MB limit of the public export, and a fresh render that must be byte-identical; it fails (rc 1) without
+Pillow, the fonts or the recorded library versions (--allow-skip: hashes only, a host without them; never in CI).
 
 Layout grid (GRID, final pixels; shared with Project Helghast so the two listings line up): titles in Rajdhani Bold,
 labels in Rajdhani Medium; y values are the top of the caps (baseline = top + cap height).
@@ -519,10 +520,11 @@ def size_problems(files):
             if len(b) >= HUB_MAX_BYTES]
 
 
-def check_publish(pub_dir, manifest_path, fonts_dir):
+def check_publish(pub_dir, manifest_path, fonts_dir, require_render=True):
     """-> list of problems: the manifest made by these exact scripts, every file present and as pinned, the set
-    complete, under the size limit; with the fonts present (same pins, same Pillow/FreeType) a fresh render is
-    byte-identical."""
+    complete, under the size limit; with the fonts present (same pins, same Pillow/FreeType/zlib) a fresh render is
+    byte-identical. require_render (the default; CI and the gates): missing fonts and other library versions are
+    problems; False (--allow-skip) checks hashes only."""
     mpath = pathlib.Path(manifest_path)
     if not mpath.is_file():
         return [f"{mpath} missing (run tools/release/hub_art.py --publish)"]
@@ -542,12 +544,15 @@ def check_publish(pub_dir, manifest_path, fonts_dir):
             probs.append(f"{name} differs from hub.json (edited by hand? publish again)")
         elif meta["bytes"] >= HUB_MAX_BYTES:
             probs.append(f"{name} is {meta['bytes']} bytes, the limit is under {HUB_MAX_BYTES}")
+    if art.missing_fonts(fonts_dir) and require_render:
+        probs.append(f"fonts missing in {fonts_dir}: {', '.join(sorted(set(art.missing_fonts(fonts_dir))))} "
+                     f"(installer_art.py --fetch-fonts; --allow-skip only on a host without them)")
+    if not art.missing_fonts(fonts_dir) or require_render:
+        probs += art.version_problems(man, "hub.json")
     if not probs and not art.missing_fonts(fonts_dir):
         fonts = art.Fonts(fonts_dir)
         if fonts.hashes != man.get("fonts_sha256"):
             probs.append("the fonts in --fonts differ from the ones hub.json was made with")
-        elif art.versions() != {k: man.get(k) for k in ("pillow", "freetype")}:
-            print(f"hub_art: note: Pillow/FreeType {art.versions()} differ from hub.json's; byte compare skipped")
         else:
             for name, (data, _) in render_publish(fonts).items():
                 if art.sha256(data) != man["files"][name]["sha256"]:
@@ -638,23 +643,30 @@ def publish_main(a):
     try:
         import PIL  # noqa: F401
     except ImportError:
-        if a.check:
-            print("hub_art: SKIP --check (no Pillow; run it in the .#re shell)")
+        if a.check and a.allow_skip:
+            print("hub_art: SKIP --check (no Pillow; --allow-skip)")
             return 0
-        print("hub_art: needs Pillow (run it in the .#re shell)", file=sys.stderr)
+        print("hub_art: needs Pillow (run it in the .#re shell; --check --allow-skip only where there is none)",
+              file=sys.stderr)
         return 1
     if a.check:
-        probs = check_publish(pub, mpath, a.fonts)
+        probs = check_publish(pub, mpath, a.fonts, require_render=not a.allow_skip)
         for p in probs:
             print("hub_art: " + p, file=sys.stderr)
         if not probs:
-            how = "files match hub.json" + ("" if art.missing_fonts(a.fonts) else ", fresh render identical")
+            how = ("files match hub.json; hashes only, render not compared" if art.missing_fonts(a.fonts)
+                   else "files match hub.json, fresh render identical")
             print(f"hub_art: OK ({how})")
         return 1 if probs else 0
     if a.stand_in_fonts and (pub.resolve() == PUB_HUB.resolve() or mpath.resolve() == HUB_MANIFEST.resolve()):
         print("hub_art: --stand-in-fonts never writes into public/assets/hub or installer/art (pass --public-out and "
               "--manifest)", file=sys.stderr)
         return 2
+    if mpath.is_file() and not a.update_versions:
+        probs = art.version_problems(json.loads(mpath.read_text(encoding="utf-8")), "hub.json", only_recorded=True)
+        if probs:
+            print("hub_art: " + "; ".join(probs), file=sys.stderr)
+            return 1
     try:
         fonts = art.Fonts(a.fonts, a.stand_in_fonts)
     except FileNotFoundError as e:
@@ -691,6 +703,10 @@ def main(argv=None):
     ap.add_argument("--variant", default="all", choices=VARIANT_NAMES + ("all",))
     ap.add_argument("--fonts", default=str(art.FONTS))
     ap.add_argument("--stand-in-fonts", action="store_true")
+    ap.add_argument("--allow-skip", action="store_true",
+                    help="--check on a host without Pillow or the fonts: skip what cannot run (hashes only); never in CI")
+    ap.add_argument("--update-versions", action="store_true",
+                    help="--publish although Pillow/FreeType/zlib differ from hub.json's (a reviewed bump)")
     ap.add_argument("--sheet", default="")
     a = ap.parse_args(argv)
     if a.check or a.publish:

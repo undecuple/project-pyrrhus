@@ -31,13 +31,14 @@ Two things are easy to miss:
 
 - **`AppId` in `installer/kz2.iss`** is the installer's identity on a user's machine. Give your fork its own GUID, or
   your installer will replace and uninstall ours.
-- **The game window title.** `port/kz2/main.cpp` reads the `PS3_TITLE` environment variable and falls back to
-  `ps3recomp` when it is empty; nothing in this tree sets it. Set it where you start the game, or change the default.
+- **The game window title.** It defaults to Project Pyrrhus in `port/kz2/main.cpp`. You can set the
+  `PS3_TITLE` environment variable for testing or change the default in the source.
   Error boxes in `port/kz2/main.cpp` and `port/kz2/kz2_cpu_check.c` are titled "Killzone 2".
 
 The generated art and the site have checks you can run after renaming:
 `python3 tools/release/test_installer_art.py` and `python3 tools/release/test_website.py`. Re-run
-`tools/release/installer_art.py` and `tools/release/website.py` rather than editing the images and `site/index.html` by hand.
+`tools/release/installer_art.py` to update the images. The website test uses fixtures. To regenerate the site in a
+public-only fork, adapt `tools/release/website.py` to the fork's paths and provide a feature data source.
 
 ## Identity and remotes
 
@@ -50,6 +51,7 @@ occurrence you do not mean to keep (the copyright line and credits in NOTICE.md 
 - `installer/kz2.iss` (`ProjectURL`, `SiteURL`, `SiteText`) and `installer/launcher/launcher.rc` (`Comments`).
 - `installer/launcher/launcher.c` and `tools/release/firstrun.py` (the "report it on the issues page" messages).
 - `tools/release/launch.py` (`RELEASES`, `ISSUES_URL`) and `tools/release/website.py` (`REPO`, and the related-project link).
+- If you ship a RecompLauncher listing, review `installer/recomplauncher.json` and the RecompLauncher badge in `README.md`.
 
 **The update check.** The launcher, the installer's "Check now" button and the portable zip can ask for a newer
 release. They run `tools/release/version_check.py`, which makes one anonymous HTTPS request to `DEFAULT_URL` in that
@@ -163,8 +165,8 @@ your fork, including in test fixtures.
 - Keep the host tests in `tools/host-tests.txt` passing; they need no game and no network.
 - In tests and docs, a user folder (`C:\Users\<name>`, a Wine or network home, `/Users/<name>`) is named with a
   placeholder that begins with `Example` (`C:\Users\Example José\AppData`, `\\fs01\home\exampledoe`) or is one
-  letter (`C:\Users\a`); any other name fails `tools/release/user_folders.py --check`, which the pre-push check
-  `tools/release/gate_check.py` applies too.
+  letter (`C:\Users\a`). Run `python3 tools/release/user_folders.py --check` in the public checkout.
+  The maintainer's export gate also runs the check.
 - `.github/SECURITY.md` names this repository as the place to report problems. Change it to yours.
 
 ## What is not here

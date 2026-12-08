@@ -1,6 +1,6 @@
 {
  "format": 1,
- "generator_sha256": "ae77b9db3e83d720290c616c21b6717bd25cd8d434334f5ebcf1e39287728d57",
+ "generator_sha256": "8cb236b800870bd1431ebc17b4b73517382b44de963e7b928d6d21a3aa763308",
  "fonts_sha256": {
   "Rajdhani-Bold.ttf": "691470dd3286a14e9677940d0bf75796179841ba5215cbda1a2c8910a3226afd",
   "Rajdhani-Medium.ttf": "12ff7dcfe4c206e3875ac53b1762eab57de6a2fa7f5a86c26b97b88d6591eac2"
@@ -8,6 +8,7 @@
  "fonts_source": "https://raw.githubusercontent.com/google/fonts/main/ofl/",
  "pillow": "12.3.0",
  "freetype": "2.14.3",
+ "zlib": "1.3.2",
  "files": {
   "header-100.bmp": {
    "size": [

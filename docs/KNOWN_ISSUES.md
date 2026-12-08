@@ -14,8 +14,8 @@ If something does not start, see [TROUBLESHOOTING.md](TROUBLESHOOTING.md). If yo
 
 - **Only the first level has been played.** Corinth River loads, draws and can be played with a pad, but the campaign
   has not been played from start to finish, and the other missions have not been tried. Checkpoint saves are written
-  in the first level. Loading a checkpoint back is not checked yet. Nor is loading a save copied over from RPCS3 (those
-  are copied unchanged, with no promise that they load).
+  in the first level. In-session restart was checked in one scripted section. Reload after relaunch and loading
+  saves imported from RPCS3 still need checks. Imported saves are copied unchanged.
 - **Early and experimental; native Windows play so far from player reports only.** The installer and portable zip are on the
   [releases page](https://github.com/undecuple/project-pyrrhus/releases). On 2026-10-27 and again on 2026-10-28 (the last
   run) the installer ran in a Windows 10 virtual machine with no GPU. These all worked:
@@ -27,7 +27,7 @@ If something does not start, see [TROUBLESHOOTING.md](TROUBLESHOOTING.md). If yo
 - **Not yet in the port:** most of the game's settings and controls menus (only the Display page has port rows, see Display below). Also online play, trophies, a 60 frames-per-second option, and the 5.1/7.1 output below. The main menu now has an "Exit to desktop" entry and a Keyboard page that saves key choices to `keybinds.ini`. Both were checked in scripted runs only.
 - **Skirmish with bots (offline):** the main menu's Skirmish entry starts a match against bots. Checked in one scripted
   run on one map with 7 bots. The match loaded, bots spawned, moved and scored, and our player fired, died and respawned,
-  at about 15 frames per second. Other maps and modes, and hand play, are not checked by us. A player reports wrong
+  at about 15 frames per second (2026-11-02 run). Other maps and modes, and hand play, are not checked by us. A player reports wrong
   lighting on some guns and on one map in bot matches. We did not see it on the map we ran and are asking for details.
 
 ## Frame rate
@@ -102,8 +102,8 @@ If something does not start, see [TROUBLESHOOTING.md](TROUBLESHOOTING.md). If yo
 
 ## Stability
 
-- **Checkpoint crash reported in #49.** The earlier returning-abort defect is fixed in 0.1.11. The next version
-  also corrects guest Lua protected-error recovery. The original checkpoint failure has not been reproduced on
+- **Checkpoint crash reported in #49.** The earlier returning-abort defect is fixed in 0.1.11. The current release includes the
+  correction to guest Lua protected-error recovery. The original checkpoint failure has not been reproduced on
   the reporter's setup, so keep the log from any recurrence.
 - **A stop in the SPU job system.** A `Gfx.PB.ShadowMap` assert stops a level load. It was seen once in a run with
   verbose logging on a heavily loaded machine, and in every test run with the per-event log lines switched off. The
@@ -140,7 +140,7 @@ If something does not start, see [TROUBLESHOOTING.md](TROUBLESHOOTING.md). If yo
   - A pad whose gyro reaches Windows only through a DSU (cemuhook) server can tilt for real. Examples are DS4Windows, DualSenseX, a Steam Deck or a phone DSU app. Set `dsu_port = on` (port 26760) or the server's port in `gameplay.ini`.
   - DSU is off by default and talks only to 127.0.0.1. It was tested only against a fake server on the same computer, not a real one. The direction of the tilt is not yet checked; both directions are used.
   - Not yet played through a valve or charge in the game, nor a full play-through of the second mission.
-- **Keyboard and mouse:** the game can be played with a keyboard and mouse: the mouse looks and aims, and its buttons fire and zoom by default (`keybinds.ini`). Mouse look has only been checked in scripted test runs, not yet by hand. On the mounted guns and in the EXO it is new and not yet tried in the game (issue #124); other vehicles may still need a pad.
+- **Keyboard and mouse:** the game can be played with a keyboard and mouse: the mouse looks and aims, and its buttons fire and zoom by default (`keybinds.ini`). Mouse look has only been checked in scripted test runs, not yet by hand. Development builds after v0.1.14 add mouse look for mounted guns and the EXO (issue #124). It still needs gameplay testing. Other vehicles may still need a pad.
 
 ## Game data and version
 

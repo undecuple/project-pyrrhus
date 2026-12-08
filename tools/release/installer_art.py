@@ -12,7 +12,9 @@ symbol or game art. Needs Pillow (the .#re shell).
     python3 tools/release/installer_art.py --fetch-fonts   # download the .ttf files + OFL.txt into --fonts (network;
                                                           # refuses fonts whose SHA-256 differs from art.json's)
     python3 tools/release/installer_art.py                 # render installer/art/* + art.json (needs the fonts)
-    python3 tools/release/installer_art.py --check         # exit 1 when an image is missing, changed or stale
+    python3 tools/release/installer_art.py --check         # exit 1 when an image is missing, changed or stale, or when
+                                                          # Pillow, the fonts or the recorded Pillow/FreeType/zlib are missing
+                                                          # (--allow-skip: hashes only, for a host without them; never in CI)
     python3 tools/release/installer_art.py --preview F.png # also write a contact sheet of every image (not shipped)
     python3 tools/release/installer_art.py --stand-in-fonts --out DIR --public-out DIR2   # Pillow's built-in font
                                                      # instead (host test; never into installer/art or public/assets)
@@ -570,10 +572,24 @@ def render_public(fonts):
     return out
 
 
+VERSION_KEYS = ("pillow", "freetype", "zlib")
+
+
 def versions():
+    """The libraries that decide the output bytes: Pillow's drawing, FreeType's glyphs, zlib's PNG compression."""
     import PIL
     from PIL import features
-    return {"pillow": PIL.__version__, "freetype": features.version("freetype2") or "-"}
+    return {"pillow": PIL.__version__, "freetype": features.version("freetype2") or "-",
+            "zlib": features.version("zlib") or "-"}
+
+
+def version_problems(man, what, only_recorded=False):
+    """Problems for a manifest `man` (art.json, hub.json) made with other library versions than the running ones: the
+    image bytes depend on them, so a mismatch is refused, not skipped (review 2026-12-07). only_recorded: compare just
+    the keys the manifest holds (the generate path, before the manifest has its zlib key)."""
+    cur = versions()
+    return [f"{k} {cur[k]} is not the {man.get(k)!r} {what} was made with (use the .#re shell; a deliberate bump is "
+            f"rendered again with --update-versions)" for k in VERSION_KEYS if (k in man or not only_recorded) and man.get(k) != cur[k]]
 
 
 def manifest(files, fonts, public=None):
@@ -635,8 +651,9 @@ def contact_sheet(files, path, stand_in=False):
     sheet.save(path)
 
 
-def check(out_dir, fonts_dir, css_path, public_dir=PUBLIC_OUT):
-    """-> list of problems."""
+def check(out_dir, fonts_dir, css_path, public_dir=PUBLIC_OUT, require_render=True):
+    """-> list of problems. require_render (the default; CI and the gates): missing fonts and library versions other
+    than art.json's are problems; False (--allow-skip, a host without the fonts) checks hashes only."""
     probs = palette_problems(css_path)
     mpath = pathlib.Path(out_dir) / "art.json"
     if not mpath.is_file():
@@ -662,12 +679,15 @@ def check(out_dir, fonts_dir, css_path, public_dir=PUBLIC_OUT):
     if set(man.get("public_files", {})) != want_pub:
         probs.append(f"art.json lists public {sorted(man.get('public_files', {}))}, the generator makes "
                      f"{sorted(want_pub)}")
+    if missing_fonts(fonts_dir) and require_render:
+        probs.append(f"fonts missing in {fonts_dir}: {', '.join(sorted(set(missing_fonts(fonts_dir))))} (--fetch-fonts; --allow-skip "
+                     f"only on a host without them)")
+    if not missing_fonts(fonts_dir) or require_render:
+        probs += version_problems(man, "art.json")
     if not missing_fonts(fonts_dir) and not probs:
         fonts = Fonts(fonts_dir)
         if fonts.hashes != man.get("fonts_sha256"):
             probs.append("the fonts in --fonts differ from the ones art.json was made with")
-        elif versions() != {k: man.get(k) for k in ("pillow", "freetype")}:
-            print(f"installer_art: note: Pillow/FreeType {versions()} differ from art.json's; byte compare skipped")
         else:
             fresh = {**{("files", n): v for n, v in render(fonts).items()},
                      **{("public_files", n): v for n, v in render_public(fonts).items()}}
@@ -684,6 +704,10 @@ def main(argv=None):
     ap.add_argument("--fonts", default=str(FONTS))
     ap.add_argument("--css", default=str(CSS))
     ap.add_argument("--check", action="store_true")
+    ap.add_argument("--allow-skip", action="store_true",
+                    help="--check on a host without Pillow or the fonts: skip what cannot run (hashes only); never in CI")
+    ap.add_argument("--update-versions", action="store_true",
+                    help="render again although Pillow/FreeType/zlib differ from art.json's (a reviewed bump)")
     ap.add_argument("--fetch-fonts", action="store_true")
     ap.add_argument("--stand-in-fonts", action="store_true")
     ap.add_argument("--preview", default="")
@@ -704,13 +728,18 @@ def main(argv=None):
         try:
             import PIL  # noqa: F401
         except ImportError:
-            print("installer_art: SKIP --check (no Pillow; run it in the .#re shell)")
-            return 0
-        probs = check(out, a.fonts, a.css, pub)
+            if a.allow_skip:
+                print("installer_art: SKIP --check (no Pillow; --allow-skip)")
+                return 0
+            print("installer_art: --check needs Pillow (run it in the .#re shell; --allow-skip only where there is none)",
+                  file=sys.stderr)
+            return 1
+        probs = check(out, a.fonts, a.css, pub, require_render=not a.allow_skip)
         for p in probs:
             print("installer_art: " + p, file=sys.stderr)
         if not probs:
-            how = "files match art.json" + ("" if missing_fonts(a.fonts) else ", fresh render identical")
+            how = ("files match art.json; hashes only, render not compared" if missing_fonts(a.fonts)
+                   else "files match art.json, fresh render identical")
             print(f"installer_art: OK ({how})")
         return 1 if probs else 0
     if a.stand_in_fonts and (out.resolve() == OUT.resolve() or pub.resolve() == PUBLIC_OUT.resolve()):
@@ -721,6 +750,11 @@ def main(argv=None):
     if probs:
         print("installer_art: " + "; ".join(probs), file=sys.stderr)
         return 1
+    if mpath.is_file() and not a.update_versions:
+        probs = version_problems(json.loads(mpath.read_text(encoding="utf-8")), "art.json", only_recorded=True)
+        if probs:
+            print("installer_art: " + "; ".join(probs), file=sys.stderr)
+            return 1
     try:
         fonts = Fonts(a.fonts, a.stand_in_fonts)
     except FileNotFoundError as e:

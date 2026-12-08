@@ -48,11 +48,11 @@ An unofficial fan port by static recompilation.</p>
 
 ## Status
 
-**Status:** <!-- version -->[v0.1.14](https://github.com/undecuple/project-pyrrhus/releases/tag/v0.1.14)<!-- /version --> is an early, experimental release, partly playable. The intro movie plays, the menus run with sound, and the first level loads and can be played. Speed is below the PS3's 30 frames per second in our scripted runs. Direct3D 12 only.
+**Status:** <!-- version -->[v0.1.14](https://github.com/undecuple/project-pyrrhus/releases/tag/v0.1.14)<!-- /version --> is an early, experimental release, partly playable. The intro movie plays, the menus run with sound, and the first level loads and can be played. Speed was below the PS3's 30 frames per second in our scripted runs (dated figures in [KNOWN_ISSUES](docs/KNOWN_ISSUES.md#frame-rate)). The Windows release uses Direct3D 12. An experimental native macOS build from source uses Metal.
 
 | | | | |
 |---|---|---|---|
-| **23-33 fps** in the first level, scripted runs under Proton (PS3: 30) · [proof](docs/KNOWN_ISSUES.md#frame-rate) | **4 disc regions** accepted, US tested · [proof](docs/GETTING-FILES.md#regions) | **0 game files** in the repo or the downloads · [proof](docs/HOW-IT-WORKS.md#in-short) | **About 18 minutes** to build with four jobs · [proof](docs/BUILDING.md#steps) |
+| **23-33 fps** in the first level in dated scripted runs under Proton, 2026-10-22 to 2026-10-29 (PS3: 30) · [proof](docs/KNOWN_ISSUES.md#frame-rate) | **4 disc regions** accepted, US tested · [proof](docs/GETTING-FILES.md#regions) | **0 game files** in the repo or the downloads · [proof](docs/HOW-IT-WORKS.md#in-short) | **About 18 minutes** to build with four jobs · [proof](docs/BUILDING.md#steps) |
 
 One row per setup. *Verified* means we ran it on that setup. *Implemented* means the code is in but we have not run it there. *Planned* means neither. The full dated table is [docs/STATUS.md](docs/STATUS.md).
 
@@ -68,7 +68,7 @@ Optional features, in the same three states (both new in 0.1.7):
 | Feature | State | Tested on |
 |---|---|---|
 | Options > Display: field of view (45-75, 45 is the original), first-person only | verified in play under Proton (45, 60, 75) | GE-Proton11-7, RTX 4060 |
-| Options > Display: upscaling (Off / FSR 1) and sharpness | implemented; drawn in the menu under Proton, not yet checked in play; adds about 0.4-1.3 ms of graphics time per frame at 2560x1440 in our tests | GE-Proton11-7, RTX 4060 |
+| Options > Display: upscaling (Off / FSR 1) and sharpness | checked in scripted play with the HUD drawn at output resolution; adds about 0.4-1.3 ms of graphics time per frame at 2560x1440 in our tests | GE-Proton11-7, RTX 4060 |
 
 <p align="center"><img src="assets/divider-rule.png" width="900" alt=""></p>
 
@@ -86,7 +86,7 @@ Optional features, in the same three states (both new in 0.1.7):
 **Install:**
 
 1. Download `Project-Pyrrhus-setup.exe` (or the portable zip, `Project-Pyrrhus-<version>-Windows-x64.zip`; up to v0.1.13 it was named `-portable.zip`) from <!-- version -->[v0.1.14](https://github.com/undecuple/project-pyrrhus/releases/tag/v0.1.14)<!-- /version --> on the [releases page](https://github.com/undecuple/project-pyrrhus/releases). Releases up to v0.1.13 were pre-releases; later ones are full releases, still early and experimental. You should see the file in your Downloads folder.
-2. Run it and point it at your disc dump, the 1.29 update and the decrypted EBOOT. If you play in RPCS3, "Use my RPCS3 install" finds all three. You should see the setup check your files and name anything wrong.
+2. Run it and point it at your disc dump, the 1.29 update and the decrypted EBOOT. If you play in RPCS3, "Use my RPCS3 install" fills in the paths it finds. Pick any missing inputs yourself. Setup checks your files and names any problems.
 3. Let it build. The first start translates and builds the game's code on your PC, which takes a while (about 18 minutes with four jobs). No game code, assets or keys are shipped or downloaded.
 4. Start the game from the launcher. You should see the intro movie, then the menus.
 
@@ -108,9 +108,9 @@ Nothing, unless you ask: the port starts no connection of its own. The optional 
 
 | Claim | Proof |
 |---|---|
-| A native Windows x64 program: the game's own code, recompiled ahead of time. No CPU emulator runs while you play (the graphics commands are translated at run time) | [How it works](docs/HOW-IT-WORKS.md#in-short) |
-| Most of the game's SPU post-processing runs as native C by default (each job has a switch back). It gives the same output bits as the recompiled jobs on the tested inputs | [How it works](docs/HOW-IT-WORKS.md#what-kind-of-port-is-this) |
-| Field of view (45-75) and FSR 1 upscaling as rows on the game's own Display page (FSR 1 checked in the menu only, not yet in play) | [Features](docs/FEATURES.md), [roadmap](docs/ROADMAP.md) |
+| A native Windows x64 program that runs most guest CPU code recompiled ahead of time. The runtime can interpret SPU code that was not lifted. | [How it works](docs/HOW-IT-WORKS.md#in-short) |
+| The v0.1.14 package uses translated code for the SPU post-processing jobs. Development builds after v0.1.14 include the native job table in the package. The tested native replacements match the translated output on the checked inputs. | [How it works](docs/HOW-IT-WORKS.md#what-kind-of-port-is-this) |
+| Field of view (45-75) and FSR 1 upscaling as rows on the game's own Display page (FSR 1 checked in scripted play) | [Features](docs/FEATURES.md), [roadmap](docs/ROADMAP.md) |
 | Shaders built during the load from a shipped list: pauses over 0.1 s in the first minute fell from 18-20 to 2 in paired scripted runs (not yet measured in an installed copy) | [Known issues](docs/KNOWN_ISSUES.md#frame-rate) |
 | The setup checks your files before building and names what is wrong | [Getting your files](docs/GETTING-FILES.md#what-the-first-run-check-can-print) |
 
@@ -133,7 +133,7 @@ The main ones: speed is not yet a steady 30 frames per second, and only the firs
 
 ## Troubleshooting and reporting bugs
 
-Problems are listed by what you see, with the cause, the fix and the log paths, in [docs/TROUBLESHOOTING.md](docs/TROUBLESHOOTING.md). To report a bug, [open an issue](https://github.com/undecuple/project-pyrrhus/issues/new/choose). The form asks for your system and the newest log file.
+Problems are listed by what you see, with the cause, the fix and the log paths, in [docs/TROUBLESHOOTING.md](docs/TROUBLESHOOTING.md). To report a bug, [open an issue](https://github.com/undecuple/project-pyrrhus/issues/new/choose). The form asks for system details and a support package. If you cannot make one, attach the newest game log and any crash report with personal details removed.
 
 <p align="center"><img src="assets/divider-rule.png" width="900" alt=""></p>
 
@@ -151,7 +151,7 @@ The game's PPU and SPU code is recompiled ahead of time to native x64. The graph
 
 ## Roadmap
 
-Not done yet, and said openly: a steady 30 frames per second, the campaign past the first level, and loading checkpoint saves back. Also 5.1 surround sound, and multiplayer (offline bots and self-hosted online). Where each stands: [roadmap](docs/ROADMAP.md) and [feature table](docs/FEATURES.md).
+Still to do: a steady 30 frames per second, the campaign past the first level, and 5.1 surround sound. In-session checkpoint restart was checked in one scripted section (first checkpoint, 7 reloads; reload after death untested). Reload after relaunch and RPCS3 save compatibility still need checks. Offline Skirmish was tested on one map; other maps and modes are untested. Online play remains planned. Where each stands: [roadmap](docs/ROADMAP.md) and [feature table](docs/FEATURES.md).
 
 <p align="center"><img src="assets/divider-rule.png" width="900" alt=""></p>
 
@@ -183,7 +183,7 @@ The port's own code, tools and documentation: [MIT](LICENSE). Third-party compon
 
 **[Project Vekta](https://github.com/gustavomorinaga/project-vekta)**: Killzone HD, the PS3 remaster of the first Killzone, ported to PC the same way by Gustavo Morinaga, with Windows and Linux [pre-releases](https://github.com/gustavomorinaga/project-vekta/releases). Its README has the current state.
 
-This port currently supports Direct3D 12 only. For a Vulkan version of a Killzone 2 port, please use [Tokisaki Port](https://github.com/YYOzcan/tokisaki-port), which is developed separately by its own author.
+The Windows release uses Direct3D 12. The experimental native macOS build uses Metal. For a Vulkan version of a Killzone 2 port, please use [Tokisaki Port](https://github.com/YYOzcan/tokisaki-port), which is developed separately by its own author.
 
 Project Pyrrhus is made by **undecuple**: GitHub [@undecuple](https://github.com/undecuple), Reddit [u/RelationshipNo4440](https://www.reddit.com/user/RelationshipNo4440) and the [undecuple Discord server](https://discord.gg/W8fMT78Q7k) [![Discord](https://img.shields.io/badge/Discord-join-5865F2?style=flat-square&labelColor=17130f&logo=discord&logoColor=white)](https://discord.gg/W8fMT78Q7k) (unofficial fan work), which has a Project Pyrrhus forum. Builds and fixes come only from this repository's [GitHub Releases](https://github.com/undecuple/project-pyrrhus/releases). We never ask anyone to paste a command into PowerShell or a terminal. Anyone else offering builds, "fixes" or donations in this project's name is not us.
 
