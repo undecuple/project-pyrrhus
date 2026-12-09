@@ -138,6 +138,102 @@ def levels(out, code):
     return {ln.split()[0] for ln in out.splitlines() if ln.split()[1:2] == [code + ":"]}
 
 
+def msg_of(out, code):
+    """The messages of one code's lines in the text output."""
+    return [ln.split(": ", 1)[1] for ln in out.splitlines() if ln.split()[1:2] == [code + ":"]]
+
+
+def update_packages_cases(tmp, d, u, small):
+    """2026-12-09 (two player reports): the 1.29 update is not cumulative (1.28 first). U3 with APP_VER 01.29 names the
+    likely cause and both packages of the disc's region; U1/U3 FAILs name the two packages; 1.28 alone gets the 1.29
+    package in its U1 WARN. Codes and levels unchanged. Negative controls: a complete update, a damaged (present)
+    archive, another APP_VER, U2 alone."""
+    us = fc.UPDATE_PACKAGES["BCUS98116"]
+    n128, n129 = us[0][1], us[1][1]
+    check("packages table: one entry per disc, names carry the id and version",
+          set(fc.UPDATE_PACKAGES) == set(fc.REGIONS) and all(
+              tid in a[1] and tid in b[1] and "-A0128-" in a[1] and "-A0129-" in b[1] and a[0] == "1.28"
+              and b[0] == "1.29" for tid, (a, b) in fc.UPDATE_PACKAGES.items()))
+    rc, out = run(["--dump", d, "--update", u] + small)
+    check("complete update: no package text (negative control)", rc == 0 and "1.28" not in out and n129 not in out, out)
+    ud = os.path.join(u, "USRDIR", fc.UPDATE_DATA)
+    pd = os.path.join(u, "USRDIR", fc.UPDATE_PATCH_DIR)
+    os.rename(ud, ud + ".bak")
+    rc, out = run(["--dump", d, "--update", u] + small)
+    m = " ".join(msg_of(out, "U3"))
+    check("U3 at 01.29: likely cause 1.29 without 1.28, both US packages and sizes",
+          rc == 1 and levels(out, "U3") == {"FAIL"} and "installed without 1.28 first" in m and n128 in m
+          and n129 in m and "93,569,456 bytes" in m and "16,574,416 bytes" in m
+          and m.index(n128) < m.index(n129) and "main menu" in m, out)
+    reason = [ln for ln in out.splitlines() if "1.29 update failed" in ln]
+    import firstrun as fr
+    check("U3 cause reaches the input reason line within REASON_MAX",
+          len(reason) == 1 and "installed without 1.28 first" in reason[0] and n129 in reason[0]
+          and len(reason[0].strip()) <= fr.REASON_MAX, reason)
+    os.rename(pd, pd + ".bak")
+    rc, out = run(["--dump", d, "--update", u] + small)
+    reason = [ln for ln in out.splitlines() if "1.29 update failed" in ln]
+    check("U3 both missing: cause named once, still FAIL", rc == 1 and levels(out, "U3") == {"FAIL"}
+          and " ".join(msg_of(out, "U3")).count("installed without 1.28 first") == 1, out)
+    check("U3 both missing: reason line within REASON_MAX and names the 1.29 package",
+          len(reason) == 1 and n129 in reason[0] and len(reason[0].strip()) <= fr.REASON_MAX, reason)
+    os.rename(pd + ".bak", pd)
+    os.rename(ud + ".bak", ud)
+    # negative control: the archive is there but damaged: no 1.28 cause; the packages are still named
+    with open(ud, "rb") as f:
+        keep = f.read()
+    open(ud, "wb").write(b"XXXX" + b"\0" * 60)
+    rc, out = run(["--dump", d, "--update", u] + small)
+    m = " ".join(msg_of(out, "U3"))
+    check("U3 damaged archive: no 1.28 cause, packages named (negative control)",
+          rc == 1 and "without 1.28" not in m and n128 in m and n129 in m and "does not start with PSAR" in m, out)
+    open(ud, "wb").write(keep)
+    # negative control: another APP_VER with the data absent: no cause sentence, packages named
+    u27 = make_update(os.path.join(tmp, "pk-v127"), app_ver="01.27")
+    os.rename(os.path.join(u27, "USRDIR", fc.UPDATE_DATA), os.path.join(u27, "USRDIR", "x"))
+    rc, out = run(["--dump", d, "--update", u27] + small)
+    m = " ".join(msg_of(out, "U3"))
+    check("U3 at 01.27: no 1.28 cause, packages named (negative control)",
+          rc == 1 and "without 1.28" not in m and "install 1.28, then 1.29, into the same folder" in m and n128 in m,
+          out)
+    # 1.28 alone (data present): U1 WARN names the 1.29 package to put on top; no FAIL
+    u28 = make_update(os.path.join(tmp, "pk-v128"), app_ver="01.28")
+    rc, out = run(["--dump", d, "--update", u28] + small)
+    m = " ".join(msg_of(out, "U1"))
+    check("1.28 alone: U1 WARN names the 1.29 package, still a WARN", rc == 0 and "WARN" in levels(out, "U1")
+          and "FAIL" not in levels(out, "U1") and n129 in m and "16,574,416 bytes" in m and n128 not in m, out)
+    # U2 alone (no EBOOT.BIN): no package text on U2 (negative control: only U1/U3 carry it)
+    u2 = make_update(os.path.join(tmp, "pk-nou2"))
+    os.remove(os.path.join(u2, "USRDIR", "EBOOT.BIN"))
+    rc, out = run(["--dump", d, "--update", u2] + small)
+    check("U2 alone: no package text (negative control)", rc == 1 and levels(out, "U2") == {"FAIL"}
+          and n128 not in " ".join(msg_of(out, "U2")), out)
+    # mixed set: a European disc with the US update: U1 FAIL names the European packages, not the US ones
+    de = make_dump(os.path.join(tmp, "pk-eu"), title_id="BCES00081")
+    rc, out = run(["--dump", de, "--update", u] + small)
+    m = " ".join(msg_of(out, "U1"))
+    eu = fc.UPDATE_PACKAGES["BCES00081"]
+    check("mixed set: U1 FAIL names the disc's (European) packages", rc == 1 and "FAIL" in levels(out, "U1")
+          and eu[0][1] in m and eu[1][1] in m and n128 not in m, out)
+    # Japanese disc, its 1.29 update without the data: the Japanese 1.28 package and size
+    dj = make_dump(os.path.join(tmp, "pk-jp"), title_id="BCJS30032", version="01.00")
+    uj = make_update(os.path.join(tmp, "pk-jpu"), title_id="BCJS30032")
+    shutil.rmtree(os.path.join(uj, "USRDIR", fc.UPDATE_PATCH_DIR))
+    rc, out = run(["--dump", dj, "--update", uj] + small)
+    m = " ".join(msg_of(out, "U3"))
+    jp = fc.UPDATE_PACKAGES["BCJS30032"]
+    check("Japanese 1.29 without data: Japanese 1.28 package and 95,057,888 bytes", rc == 1
+          and "installed without 1.28 first" in m and jp[0][1] in m and "95,057,888 bytes" in m and n128 not in m, out)
+    # the public page lists every package with its size and a Sony download link ending in its name
+    import public_layout
+    repo = os.path.abspath(os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", ".."))
+    page = open(public_layout.public_path(repo, "docs/GETTING-FILES.md"), encoding="utf-8").read()
+    miss = [n for p in fc.UPDATE_PACKAGES.values() for _v, n, size in p
+            if f"{size:,}" not in page or f"/{n}" not in page
+            or f"http://b0.ww.np.dl.playstation.net/tppkg/np/{n.split('-')[1][:9]}/" not in page]
+    check("GETTING-FILES lists every package, size and Sony link", not miss, miss)
+
+
 def main():
     tmp = tempfile.mkdtemp(prefix="kz2-firstrun-")
     try:
@@ -160,6 +256,7 @@ def main():
         rc, out = run(["--dump", d, "--update", u] + small)
         check("U3 no patch_data_ps3 fails", rc == 1 and levels(out, "U3") >= {"FAIL"}, out)
         os.rename(pd + ".bak", pd)
+        update_packages_cases(tmp, d, u, small)
 
         rc, out = run(["--dump", d, "--update", u, "--json"] + small)
         j = json.loads(out)

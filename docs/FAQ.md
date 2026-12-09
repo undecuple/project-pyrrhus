@@ -7,7 +7,7 @@ No game files, keys or decryption steps are given here or anywhere in this proje
 
 ## Walkthrough: RPCS3 on one drive, the game ISO on another
 
-The example: RPCS3 is unzipped in `D:\RPCS3`, where you have already installed Killzone 2's 1.29 update, and your own
+The example: RPCS3 is unzipped in `D:\RPCS3`, where you have already installed Killzone 2's 1.28 and then 1.29 updates, and your own
 disc dump is a decrypted ISO at `E:\PS3\Killzone 2.iso`. Project Pyrrhus goes on `C:`. Your drives and folders can
 differ; only the kind of thing you pick matters.
 
@@ -41,6 +41,11 @@ fixes are in [GETTING-FILES.md](GETTING-FILES.md#what-the-first-run-check-can-pr
 The EBOOT file you picked at setup was changed or replaced, for example by decrypting an EBOOT for another game into
 the same place. Make the Killzone 2 1.29 EBOOT again, keep it in its own folder, run the setup again over the same
 install folder and pick it on the EBOOT page.
+
+**It refuses my update with U3 (no `added_data_ps3.psarc` or no `patch_data_ps3`), but I installed 1.29.**
+Killzone 2's 1.29 update is not cumulative. Install the 1.28 package of your region, then the 1.29 package again, into
+the same folder, and run the setup again. The package names, sizes and Sony's download links are in
+[GETTING-FILES.md](GETTING-FILES.md#the-update-128-then-129).
 
 **It refuses my EBOOT.**
 It must be the decrypted EBOOT of the 1.29 update, not the disc's 1.01 one, and of the same region as the disc.

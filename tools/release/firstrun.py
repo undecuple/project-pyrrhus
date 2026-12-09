@@ -105,7 +105,8 @@ DEFAULT_LOG_NAME = "Project-Pyrrhus-setup.log"
 MARKER_DIR = ".firstrun"
 KEEP_LOG_COPIES = 5                      # the install's logs\ keeps the last five
 NINJA_RE = re.compile(r"^\[(\d+)/(\d+)\]")
-REASON_MAX = 900       # characters of one REASON line (a message box paragraph, not a log dump; an input's line names
+REASON_MAX = 1200      # characters of one REASON line (900 until 2026-12-09: an update line naming the 1.28 and 1.29 packages
+                       # with a long path did not fit) (a message box paragraph, not a log dump; an input's line names
                        # its path, what is there and what it must hold: Project Helghast PR #14)
 # Which input a check code is about (firstrun_check's codes): the console asks again only for these after a FAIL.
 # O1/O2 (OneDrive) are about no single input: the console then asks for all three.
@@ -1653,8 +1654,9 @@ NOTICE_TEXT = """Project Pyrrhus (Killzone 2 PC): first run
 This checks your own Killzone 2 disc dump (US BCUS98116; the European, Asian and Japanese discs are untested),
 the 1.29 update of the same region and the decrypted EBOOT, then lifts and compiles the game on this computer (5-30 minutes; Ctrl+C stops it, the next start resumes). Nothing is downloaded
 and nothing of the game is copied; the files it generates are your own and must not be shared."""
-UPDATE_HELP = """The 1.29 update of your disc's region is required. Install it on your PS3 (then copy
-dev_hdd0/game/<your disc's title id>) or install the 1.29 update in RPCS3 (see its documentation). The port cannot decrypt the EBOOT: it needs
+UPDATE_HELP = """The update of your disc's region is required: 1.28, then 1.29, installed on top of each other into the
+same folder (1.29 is not cumulative: 1.29 alone is not enough). Install both on your PS3 (then copy
+dev_hdd0/game/<your disc's title id>) or install both in RPCS3 (see its documentation). The port cannot decrypt the EBOOT: it needs
 a decrypted EBOOT.elf, made from your own copy, in the update's USRDIR folder. This project ships no decryption tools
 or instructions."""
 EBOOT_AGAIN = ("The EBOOT must be the {want} update's one, not the disc's: EBOOT.elf, the decrypted form of EBOOT.BIN in "
@@ -2143,10 +2145,14 @@ def interactive(a, root, log_path, notes, ask=input, out=sys.stdout, check=_chec
                     break
                 elf = new or elf
                 continue
-            if "U0" in text or "U1" in text or "U2" in text or "E1" in text:
+            if "U0" in text or "U1" in text or "U2" in text or "U3" in text or "E1" in text:
                 say("")
+                tid = _fc().own_disc_id(dump)
                 say(UPDATE_HELP.replace("dev_hdd0/game/<your disc's title id>",
-                                        _fc().game_dir(_fc().own_disc_id(dump)).replace(os.sep, "/")))
+                                        _fc().game_dir(tid).replace(os.sep, "/")))
+                pk = _fc().packages_text(tid)
+                if pk:   # the two package files of the disc's region (2026-12-09)
+                    say(pk[0].upper() + pk[1:] + ".")
             if guide:
                 say("")
                 say(guide)

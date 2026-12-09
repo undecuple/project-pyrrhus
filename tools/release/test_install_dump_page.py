@@ -107,5 +107,35 @@ try:
 finally:
     shutil.rmtree(tmp, ignore_errors=True)
 
+# 2026-12-09 (two player reports): UpdateProblem run by iss_pascal on a fake folder tree. With APP_VER 01.29 and the
+# update's data absent it names the likely cause (1.29 installed without 1.28 first); negative controls: 01.27 with
+# the data absent, and a complete 01.29 folder ('').
+import iss_pascal  # noqa: E402
+
+
+def update_problem(files, dirs, app_ver):
+    fs_files, fs_dirs = set(files), set(dirs) | {"U:\\upd"}
+    b = {"AddBackslash": (lambda p: p if p.endswith("\\") else p + "\\", ()),
+         "FileExists": (lambda p: p in fs_files, ()), "DirExists": (lambda p: p.rstrip("\\") in fs_dirs, ()),
+         "SfoField": (lambda p, k: {"APP_VER": app_ver, "CATEGORY": "GD"}.get(k, "") if p in fs_files else "", ()),
+         "FolderSummary": (lambda d: "summary", ()), "SubWith": (lambda d, n: "", ())}
+    return iss_pascal.Program(t, ["UpdateOK", "UpdateProblem"], b).call("UpdateProblem", "U:\\upd")
+
+
+base = ["U:\\upd\\PARAM.SFO", "U:\\upd\\USRDIR\\EBOOT.BIN"]
+full_f, full_d = base + ["U:\\upd\\USRDIR\\added_data_ps3.psarc"], ["U:\\upd\\USRDIR\\patch_data_ps3"]
+cause = "Likely cause: 1.29 was installed without 1.28 first (1.29 is not cumulative)."
+r = update_problem(base, [], "01.29")
+check("does not hold" in r and cause in r and "then 1.29 again, into the same folder." in r,
+      "UpdateProblem (run): 1.29 without its data names the missing 1.28 as the likely cause")
+r = update_problem(base + ["U:\\upd\\USRDIR\\added_data_ps3.psarc"], [], "01.29")
+check("patch_data_ps3" in r and cause in r, "UpdateProblem (run): only patch_data_ps3 missing at 01.29: the cause too")
+r = update_problem(base, [], "01.27")
+check("does not hold" in r and "1.28" not in r, "UpdateProblem (run): 01.27 without its data: no 1.28 cause (control)")
+check(update_problem(full_f, full_d, "01.29") == "", "UpdateProblem (run): a complete 01.29 folder is '' (control)")
+page = code[code.find("UpdatePage := CreateInputDirPage"):code.find("UpdatePage.Add(")]
+check("Install 1.28, then 1.29, into it: 1.29 ' +" in page and "'alone is not enough.'" in page,
+      "the update page says 1.28, then 1.29")
+
 print("test_install_dump_page:", "PASS" if not bad else f"FAIL ({bad})")
 sys.exit(1 if bad else 0)

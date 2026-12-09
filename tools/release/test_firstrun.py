@@ -412,7 +412,12 @@ def main():
                             vcheck=lambda cur: {"status": "newer", "current": cur, "latest": "v9.0.0",
                                                 "url": "https://example.invalid/r", "detail": ""})
         o = o12.getvalue()
-        check(go is False and "install the 1.29 update in RPCS3" in o and "v9.0.0" in o and a12.update == u12, "12 failed check, help, retry")
+        check(go is False and "install both in RPCS3" in o and "1.28, then 1.29, installed on top of each other" in o
+              and "v9.0.0" in o and a12.update == u12, "12 failed check, help, retry")
+        # 2026-12-09: the help names the two packages of the disc's region (d12 is the US disc)
+        check("Install 1.28, then 1.29, into the same folder: UP9000-BCUS98116_00-DKILLZONE2000001-A0128-V0100-PE.pkg "
+              "(93,569,456 bytes), then UP9000-BCUS98116_00-DKILLZONE2000001-A0129-V0100-PE.pkg (16,574,416 bytes)." in o,
+              "12 the update help names the disc's two packages")
         check(any("version check (player asked): status=newer" in n for n in notes), f"12 version check logged {notes}")
         ini = open(os.path.join(root12, "kz2-install.ini")).read()
         check("portable = 0" in ini and "check_updates = 1" in ini and "layout = original" in ini and "prompts = ps4" in ini and "mode = borderless" in ini, f"12 ini after opt-in: {ini!r}")

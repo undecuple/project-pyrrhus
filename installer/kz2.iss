@@ -1200,6 +1200,12 @@ begin
       if Sub <> '' then Result := Result + '; PARAM.SFO is one folder down: pick ' + Sub;
       Result := Result + '.';
     end;
+    { 2026-12-09 (two player reports): the 1.29 update is not cumulative; with APP_VER 01.29 and the update's data
+      absent, 1.29 was most likely installed without 1.28 first (firstrun_check.py no_128_text) }
+    if ((not FileExists(D + 'USRDIR\added_data_ps3.psarc')) or (not DirExists(D + 'USRDIR\patch_data_ps3'))) and
+       FileExists(D + 'PARAM.SFO') and (SfoField(D + 'PARAM.SFO', 'APP_VER') = '01.29') then
+      Result := Result + ' Likely cause: 1.29 was installed without 1.28 first (1.29 is not cumulative). Install ' +
+        'the 1.28 package of your region, then 1.29 again, into the same folder.';
   end;
 end;
 
@@ -1467,8 +1473,9 @@ begin
   UpdatePage := CreateInputDirPage(DumpPage.ID, 'Update 1.29',
     'The port is built on 1.29.',
     'Pick the folder that holds the 1.29 update of your disc''s region, named after the disc''s title id (BCUS98116 ' +
-    'for the US disc; BCES00081, BCAS20066 or BCJS30032 for the others).' + #13#10 +
-    'RPCS3: once you install the update in RPCS3 (see its documentation), it is in RPCS3''s dev_hdd0\game folder.' + #13#10 +
+    'for the US disc; BCES00081, BCAS20066 or BCJS30032 for the others). Install 1.28, then 1.29, into it: 1.29 ' +
+    'alone is not enough.' + #13#10 +
+    'RPCS3: once you install both in RPCS3 (see its documentation), it is in RPCS3''s dev_hdd0\game folder.' + #13#10 +
     'PS3: copy dev_hdd0\game\<the title id> from the console.', False, '');
   UpdatePage.Add('1.29 update folder (named after the disc''s title id):');
   EbootPage := CreateInputFilePage(UpdatePage.ID, 'Decrypted EBOOT',

@@ -9,7 +9,7 @@ This page takes you from the download to a running game. Each step says what you
 | You need | Details |
 |---|---|
 | A Killzone 2 disc dump | A folder or a decrypted `.iso`, from your own disc. US (BCUS98116) is tested. The European, Asian and Japanese discs are accepted but untested. |
-| The 1.29 update | The update of the same region, from your copy. |
+| The 1.29 update | The update of the same region, from your copy: the 1.28 update and then the 1.29 update, installed into the same folder (1.29 alone is not enough; [package names and sizes](GETTING-FILES.md#the-update-128-then-129)). |
 | The decrypted EBOOT | `EBOOT.elf`, made from your copy's 1.29 update. |
 | A PC | Windows 10 or 11 (64-bit), a Direct3D 12 graphics card, and a CPU with AVX and FMA3. The hardware figures are estimates, provisional until the game runs at full speed. |
 | An install folder | On this device, not inside OneDrive; empty or new, or an earlier Project Pyrrhus install. |

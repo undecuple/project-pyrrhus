@@ -141,6 +141,44 @@ EBOOT_ELF_SIZES = {                    # decrypted EBOOTs (of a disc dump and th
 UPDATE_APP_VER = "01.29"               # the 1.29 update's PARAM.SFO APP_VER (read 2026-10-12; its VERSION is 01.00)
 UPDATE_DATA = "added_data_ps3.psarc"   # the 1.29 update's data archive, a plain PSARC (15,725,397 bytes)
 UPDATE_PATCH_DIR = "patch_data_ps3"     # the 1.29 update's *.pspatch files (folder)
+# The installed update is two packages, 1.28 then 1.29, installed on top of each other into dev_hdd0/game/<title id>:
+# the 1.29 update is not cumulative (two player reports, 2026-12-09: 1.29 alone did not pass U3). Names and sizes from
+# Sony's update list for each title id (saved 2026-11-05; the sizes match the downloaded packages). The URLs are in
+# public/docs/GETTING-FILES.md. The 1.29 package holds only 6 items, in every region; the 1.28 packages hold 747 (EU),
+# 851 (Asia) and 807 (Japan) (item_count at 0x14 of the plaintext PKG header, read in the sandbox 2026-12-09; the US
+# 1.28 package is not on disk, its size equals EU's). The item names were not read (the file table is encrypted).
+# Players who installed only 1.29 lacked the update's data (USRDIR/added_data_ps3.psarc and the USRDIR/patch_data_ps3
+# folder, U3), so it appears to come with the 1.28 package.
+UPDATE_PACKAGES = {
+    "BCUS98116": (("1.28", "UP9000-BCUS98116_00-DKILLZONE2000001-A0128-V0100-PE.pkg", 93_569_456),
+                  ("1.29", "UP9000-BCUS98116_00-DKILLZONE2000001-A0129-V0100-PE.pkg", 16_574_416)),
+    "BCES00081": (("1.28", "EP9000-BCES00081_00-DKILLZONE2000001-A0128-V0100-PE.pkg", 93_569_456),
+                  ("1.29", "EP9000-BCES00081_00-DKILLZONE2000001-A0129-V0100-PE.pkg", 16_574_416)),
+    "BCAS20066": (("1.28", "HP9000-BCAS20066_00-DKILLZONE2000001-A0128-V0100-PE.pkg", 324_046_608),
+                  ("1.29", "HP9000-BCAS20066_00-DKILLZONE2000001-A0129-V0100-PE.pkg", 16_574_416)),
+    "BCJS30032": (("1.28", "JP9000-BCJS30032_00-DKILLZONE2000001-A0128-V0100-PE.pkg", 95_057_888),
+                  ("1.29", "JP9000-BCJS30032_00-DKILLZONE2000001-A0129-V0100-PE.pkg", 16_574_416)),
+}
+PREVIOUS_APP_VER = "01.28"              # the update 1.29 is installed on top of
+
+
+def packages_text(tid):
+    """The two packages of a title id's update, in install order: 'install 1.28, then 1.29, into the same folder: <1.28
+    package> (<size> bytes), then <1.29 package> (<size> bytes)'; '' for an id outside UPDATE_PACKAGES."""
+    p = UPDATE_PACKAGES.get(tid)
+    if not p:
+        return ""
+    return ("install 1.28, then 1.29, into the same folder: "
+            + ", then ".join(f"{name} ({size:,} bytes)" for _v, name, size in p))
+
+
+def no_128_text(tid):
+    """U3's likely cause when the update says APP_VER 01.29 (1.29 installed without 1.28 first)."""
+    p = UPDATE_PACKAGES.get(tid)
+    first = f"the 1.28 package {p[0][1]} ({p[0][2]:,} bytes)" if p else "the 1.28 package of your region"
+    then = f"{p[1][1]} ({p[1][2]:,} bytes)" if p else "1.29"
+    return (f"likely cause: 1.29 was installed without 1.28 first (1.29 is not cumulative): install {first}, then "
+            f"{then} again, into the same folder")
 MIN_PSARC_BYTES = 6 << 30              # data_ps3.psarc is 6,998,576,922 bytes on disc; smaller = truncated dump
 PSARC_MAGIC = b"PSAR"
 SELF_MAGIC = b"SCE\0"
@@ -658,16 +696,33 @@ def check_psarc_hash(r, psarc, title_id, hashes_file=PSARC_HASHES_FILE, cache_di
         r.warn("A1", f"data_ps3.psarc is not a known archive ({title_id or 'no title id'}; {detail})")
 
 
+def _append_last(checks, codes, text):
+    """Add '; text' to the message of the last FAIL among `checks` whose code is in `codes`. -> True if one was found."""
+    for c in reversed(checks):
+        if c["level"] == "FAIL" and c["code"] in codes:
+            c["message"] += "; " + text
+            return True
+    return False
+
+
 def check_update(r, upd, disc_id=None):
+    start = len(r.checks)
     sfo = check_sfo(r, os.path.join(upd, "PARAM.SFO"), "U1", "1.29 update", disc_id)
     if sfo and sfo.get("CATEGORY") == "DG":       # from Project Helghast PR #14
         r.fail("U1", "1.29 update: this PARAM.SFO is the disc's (category DG), not an update's: the disc's PS3_GAME "
                      "folder was given as the update")
+    ver = None
+    # the packages named on a U1/U3 FAIL: the disc's, else (no disc known) the update's own title id
+    tid = disc_id if disc_id in UPDATE_PACKAGES else (sfo or {}).get("TITLE_ID")
     if sfo:
         ver = sfo.get("APP_VER")
         r.facts["update"] = {k: sfo.get(k) for k in ("TITLE_ID", "APP_VER", "VERSION", "CATEGORY")}
         if ver != UPDATE_APP_VER:
-            r.warn("U1", f"update APP_VER is {ver!r}, the port is built on {UPDATE_APP_VER}")
+            msg = f"update APP_VER is {ver!r}, the port is built on {UPDATE_APP_VER}"
+            p = UPDATE_PACKAGES.get(tid)
+            if ver == PREVIOUS_APP_VER and p:     # 1.28 alone: 1.29 goes on top of it
+                msg += f"; install the 1.29 package {p[1][1]} ({p[1][2]:,} bytes) into the same folder"
+            r.warn("U1", msg)
         else:
             r.ok("U1", f"update APP_VER {ver}")
     eb = os.path.join(upd, "USRDIR", "EBOOT.BIN")
@@ -678,15 +733,25 @@ def check_update(r, upd, disc_id=None):
     # U3 FAILs (issue #16; WARN before): the 1.29 EBOOT run on the disc's data alone stops at the
     # main menu (mainmenu.jsp served without the 1.29 patch, NULL call from 0x003F2984, sys_process_exit(1); a test run).
     data = os.path.join(upd, "USRDIR", UPDATE_DATA)
+    missing = False                   # a U3 file or folder is absent (not merely damaged)
     if not os.path.isfile(data):
+        missing = True
         r.fail("U3", f"1.29 update: no USRDIR/{UPDATE_DATA}; without the update's data the game stops at the main menu")
     elif head(data, 4) != PSARC_MAGIC:
         r.fail("U3", f"1.29 update: USRDIR/{UPDATE_DATA} does not start with PSAR (still encrypted, or damaged)")
     else:
         r.ok("U3", f"update data archive present ({os.path.getsize(data):,} bytes)")
     if not os.path.isdir(os.path.join(upd, "USRDIR", UPDATE_PATCH_DIR)):
+        missing = True
         r.fail("U3", f"1.29 update: no USRDIR/{UPDATE_PATCH_DIR}/ (the update's patch files); without them the game "
                      "stops at the main menu")
+    # 2026-12-09 (two player reports): name the two packages once, on the last U1/U3 FAIL; when the update says 01.29
+    # but its data is absent, name the likely cause instead (1.29 installed without 1.28 first; see UPDATE_PACKAGES).
+    mine = r.checks[start:]
+    if missing and ver == UPDATE_APP_VER and _append_last(mine, ("U3",), no_128_text(tid)):
+        return
+    if packages_text(tid):
+        _append_last(mine, ("U1", "U3"), packages_text(tid))
 
 
 def file_sha256(path):
@@ -1183,7 +1248,7 @@ GUIDE_HEAD = "The same check failed again with the same files. Step by step (mor
     "https://github.com/undecuple/project-pyrrhus/blob/main/docs/GETTING-FILES.md):"
 GUIDE_STEPS = ("Disc: pick the folder that holds PS3_GAME, or your decrypted .iso file itself.",
                "Update: pick the installed 1.29 update folder of the same release ({gamedir}), the one holding "
-               "PARAM.SFO and USRDIR.",
+               "PARAM.SFO and USRDIR: 1.28, then 1.29, installed into it (1.29 alone is not enough).",
                "EBOOT: pick EBOOT.elf, the decrypted 1.29 EBOOT made from your own copy (not EBOOT.BIN, and not the "
                "disc's 1.01 EBOOT).",
                "All three must come from the same release: US, Europe, Asia or Japan.")

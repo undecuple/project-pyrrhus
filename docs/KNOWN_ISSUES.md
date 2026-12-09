@@ -147,7 +147,7 @@ If something does not start, see [TROUBLESHOOTING.md](TROUBLESHOOTING.md). If yo
 - **Downloadable content:** the downloadable content (the multiplayer map packs) is not used yet, even when it is
   installed for RPCS3. The campaign does not need it.
 - **Regions:** the port is built and tested on the US disc (BCUS98116) with update 1.29. The European (BCES00081),
-  Asian (BCAS20066) and Japanese (BCJS30032) discs, each with its own region's 1.29 update, are accepted but untested.
+  Asian (BCAS20066) and Japanese (BCJS30032) discs, each with its own region's update (1.28, then 1.29), are accepted but untested.
   - The code is the same (the 1.29 EBOOT is identical in all four).
   - The data differs: the European game archive is the US one, and the Asian and Japanese archives and update data are their own.
   - No one has played them through yet. Their languages and Japanese intro movie are not checked.

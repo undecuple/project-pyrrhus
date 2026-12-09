@@ -21,7 +21,11 @@ problems are in [KNOWN_ISSUES.md](KNOWN_ISSUES.md); questions about the files yo
 **Likely cause:** the setup checks your files before building, and one of them is not what the port needs. The codes
 and the plain messages (wrong region, an encrypted ISO, a 1.01 EBOOT, not enough disk space, a OneDrive folder, a
 missing part of the update) each have their fix in
-[GETTING-FILES.md](GETTING-FILES.md#what-the-first-run-check-can-print). Three that players have met:
+[GETTING-FILES.md](GETTING-FILES.md#what-the-first-run-check-can-print). Four that players have met:
+
+- **U3: no `added_data_ps3.psarc` or no `patch_data_ps3` in the update, though 1.29 is installed:** the 1.29 update is
+  not cumulative. Install the 1.28 package of your region, then the 1.29 package again, into the same folder
+  ([package names and sizes](GETTING-FILES.md#the-update-128-then-129)).
 
 - **"The EBOOT changed since the port was built"**, again after every rebuild: the EBOOT file you picked at setup was
   replaced (for example by an EBOOT of another game decrypted into the same place). Make the Killzone 2 1.29 EBOOT again,
@@ -81,7 +85,7 @@ later in the first level.
 **Likely causes and what to do:**
 
 - **The 1.29 update's data did not reach the game** (the crash in issue #16): the launcher checks it before every start
-  and names what is missing. Pick a complete update folder again.
+  and names what is missing. Pick a complete update folder again: 1.28, then 1.29, installed into it.
 - **A stop in the game's job system.** If the log shows "ShadowMap" and "ASSERT", it is the stop described in
   [KNOWN_ISSUES.md](KNOWN_ISSUES.md#stability); please report it with the log.
 - **A close after a checkpoint restart (issue #49).** From 0.1.11 the game ends as the PS3 would, writes a line saying so

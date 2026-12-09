@@ -7,14 +7,14 @@ The setup needs three things from your own copy of Killzone 2. This page says wh
 | You need | What it is |
 |---|---|
 | The disc dump | A folder that holds `PS3_GAME`, or a decrypted `.iso` file |
-| The 1.29 update | The update folder of your disc's region |
+| The 1.29 update | The update folder of your disc's region, with the 1.28 update and then the 1.29 update installed into it (see [The update: 1.28, then 1.29](#the-update-128-then-129)) |
 | The decrypted 1.29 EBOOT | The file `EBOOT.elf`, made from that update |
 | Free disk space | Allow room for a full disc copy when using an ISO. See [free-space estimates](requirements.md#hardware-to-build-the-port-yourself) |
 
 ## Steps
 
 1. **Check the disc dump.** Open the folder. You should see `PS3_GAME`, and inside it `PARAM.SFO` and `USRDIR`. For an ISO, you need the file itself, decrypted.
-2. **Check the update folder.** Open it. You should see `PARAM.SFO` next to `USRDIR`. On a PS3 or in RPCS3 it is `dev_hdd0/game/<the disc's title id>`, such as `dev_hdd0/game/BCUS98116`.
+2. **Check the update folder.** Open it. You should see `PARAM.SFO` next to `USRDIR`, and in `USRDIR` the file `added_data_ps3.psarc` and the folder `patch_data_ps3`. On a PS3 or in RPCS3 it is `dev_hdd0/game/<the disc's title id>`, such as `dev_hdd0/game/BCUS98116`. The 1.29 update alone is not enough: install 1.28 first, then 1.29, into that same folder (see [The update: 1.28, then 1.29](#the-update-128-then-129)).
 3. **Check the EBOOT.** It must be `EBOOT.elf`, made from the update's `USRDIR/EBOOT.BIN`, not from the disc's. You should see a file that starts with the letters `ELF`. An encrypted file starts with `SCE`.
 4. **Run the setup and pick each input once.** Pick the folder or the file itself, not the drive that holds it. You should see the setup name the disc's title id under the folder.
 5. **Or let it search RPCS3.** If you play the game in the PS3 emulator RPCS3, choose "Use my RPCS3 install". Setup fills in the paths it finds and may ask before reading paths outside RPCS3. Pick any missing inputs yourself. For installing the update and adding the game there, see RPCS3's documentation.
@@ -31,8 +31,8 @@ In those places it takes a folder named `RPCS3` or with "rpcs3" in its name (suc
 
 ## Regions
 
-Four Killzone 2 discs are accepted. Each needs the 1.29 update of its own region, which a PS3 or RPCS3 installs in
-`dev_hdd0/game/<the disc's title id>`. The decrypted 1.29 EBOOT is the same file in all four regions.
+Four Killzone 2 discs are accepted. Each needs the update of its own region, 1.28 and then 1.29, which a PS3 or RPCS3
+installs in `dev_hdd0/game/<the disc's title id>`. The decrypted 1.29 EBOOT is the same file in all four regions.
 
 | Disc | Title id | Disc version | Update folder | Status |
 |---|---|---|---|---|
@@ -49,12 +49,43 @@ Do not mix regions. A disc of one region with another region's update folder is 
 the update's data is made for its own disc. Use the update that matches your disc. The `PS3_UPDATE` folder on a
 disc is a console system update: the setup never reads it.
 
+## The update: 1.28, then 1.29
+
+Killzone 2's 1.29 update is not cumulative. Install the 1.28 update first, then the 1.29 update on top of it, into the
+same folder (`dev_hdd0/game/<the disc's title id>`). Players who installed only 1.29 could not get past the update
+checks: the folder had no `USRDIR/added_data_ps3.psarc` or no `USRDIR/patch_data_ps3` (U3).
+
+The packages' headers show that the 1.29 package holds only 6 items and the 1.28 package 747 to 851, depending on the
+region (their names were not read). Players who installed only 1.29 lacked the update's data (`added_data_ps3.psarc`
+and the `patch_data_ps3` folder), so it appears to come with the 1.28 package.
+
+1. **Install the 1.28 package** of your disc's region on a PS3 or in RPCS3 (see RPCS3's documentation for installing
+   packages).
+2. **Install the 1.29 package** of the same region the same way. It goes into the same folder, on top of 1.28.
+3. **Check the folder.** `PARAM.SFO` says version 01.29, and `USRDIR` holds `EBOOT.BIN`, `added_data_ps3.psarc` and
+   the folder `patch_data_ps3`.
+
+The packages are Sony's own, and the links below are Sony's own download addresses for them. Each file is named after
+its title id and version (`A0128` is 1.28, `A0129` is 1.29). The project ships and downloads none of them.
+
+| Region | Title id | 1. First: the 1.28 package | Size | 2. Then: the 1.29 package | Size |
+|---|---|---|---|---|---|
+| US | BCUS98116 | [`UP9000-BCUS98116_00-DKILLZONE2000001-A0128-V0100-PE.pkg`](http://b0.ww.np.dl.playstation.net/tppkg/np/BCUS98116/BCUS98116_T9/cbae253ee3998b85/UP9000-BCUS98116_00-DKILLZONE2000001-A0128-V0100-PE.pkg) | 93,569,456 bytes | [`UP9000-BCUS98116_00-DKILLZONE2000001-A0129-V0100-PE.pkg`](http://b0.ww.np.dl.playstation.net/tppkg/np/BCUS98116/BCUS98116_T9/cbae253ee3998b85/UP9000-BCUS98116_00-DKILLZONE2000001-A0129-V0100-PE.pkg) | 16,574,416 bytes |
+| Europe | BCES00081 | [`EP9000-BCES00081_00-DKILLZONE2000001-A0128-V0100-PE.pkg`](http://b0.ww.np.dl.playstation.net/tppkg/np/BCES00081/BCES00081_T11/5922022a52ae0192/EP9000-BCES00081_00-DKILLZONE2000001-A0128-V0100-PE.pkg) | 93,569,456 bytes | [`EP9000-BCES00081_00-DKILLZONE2000001-A0129-V0100-PE.pkg`](http://b0.ww.np.dl.playstation.net/tppkg/np/BCES00081/BCES00081_T11/5922022a52ae0192/EP9000-BCES00081_00-DKILLZONE2000001-A0129-V0100-PE.pkg) | 16,574,416 bytes |
+| Asia | BCAS20066 | [`HP9000-BCAS20066_00-DKILLZONE2000001-A0128-V0100-PE.pkg`](http://b0.ww.np.dl.playstation.net/tppkg/np/BCAS20066/BCAS20066_T15/331135bdc22171e4/HP9000-BCAS20066_00-DKILLZONE2000001-A0128-V0100-PE.pkg) | 324,046,608 bytes | [`HP9000-BCAS20066_00-DKILLZONE2000001-A0129-V0100-PE.pkg`](http://b0.ww.np.dl.playstation.net/tppkg/np/BCAS20066/BCAS20066_T15/331135bdc22171e4/HP9000-BCAS20066_00-DKILLZONE2000001-A0129-V0100-PE.pkg) | 16,574,416 bytes |
+| Japan | BCJS30032 | [`JP9000-BCJS30032_00-DKILLZONE2000001-A0128-V0100-PE.pkg`](http://b0.ww.np.dl.playstation.net/tppkg/np/BCJS30032/BCJS30032_T6/c12c6a5f67bd837e/JP9000-BCJS30032_00-DKILLZONE2000001-A0128-V0100-PE.pkg) | 95,057,888 bytes | [`JP9000-BCJS30032_00-DKILLZONE2000001-A0129-V0100-PE.pkg`](http://b0.ww.np.dl.playstation.net/tppkg/np/BCJS30032/BCJS30032_T6/c12c6a5f67bd837e/JP9000-BCJS30032_00-DKILLZONE2000001-A0129-V0100-PE.pkg) | 16,574,416 bytes |
+
+The European, Asian and Japanese rows follow the same install order: tested on the US disc only.
+
+If you installed only 1.29: install the 1.28 package, then the 1.29 package again, into the same folder. Then run the
+setup again.
+
 ## The three inputs
 
 | Input | What to pick in the setup | The folder or file must contain | It does not hold | Quick self-check |
 |---|---|---|---|---|
 | Disc dump | The folder that holds `PS3_GAME`, or a decrypted `.iso` file | `PS3_GAME/PARAM.SFO`, `PS3_GAME/USRDIR/EBOOT.BIN` and the game archive `PS3_GAME/USRDIR/data_ps3.psarc` (D3; about 6.5 GiB), or its parts `data_ps3.psarc.66600`, `.66601`, ... with no gap | The update's files | Open the folder: you see `PS3_GAME`, and inside it `PARAM.SFO` and `USRDIR` |
-| 1.29 update | The update folder of your disc's region (on a PS3 or in RPCS3 it is `dev_hdd0/game/<the disc's title id>`, such as `dev_hdd0/game/BCUS98116`; see [Regions](#regions)) | `PARAM.SFO` (U1) and `USRDIR/EBOOT.BIN` (U2). Also the update's own archive `USRDIR/added_data_ps3.psarc` and its folder `USRDIR/patch_data_ps3` (U3: without them the game stops at the main menu, so the check stops there) | The disc archive `data_ps3.psarc`: that one is only on the disc. Do not copy it into the update folder | `PARAM.SFO` sits next to `USRDIR`; its `APP_VER` is 01.29 |
+| 1.29 update | The update folder of your disc's region (on a PS3 or in RPCS3 it is `dev_hdd0/game/<the disc's title id>`, such as `dev_hdd0/game/BCUS98116`; see [Regions](#regions)) | `PARAM.SFO` (U1) and `USRDIR/EBOOT.BIN` (U2). Also the update's own archive `USRDIR/added_data_ps3.psarc` and its folder `USRDIR/patch_data_ps3` (U3: without them the game stops at the main menu, so the check stops there). They come with the 1.28 update: install 1.28, then 1.29, into this folder ([The update: 1.28, then 1.29](#the-update-128-then-129)) | The disc archive `data_ps3.psarc`: that one is only on the disc. Do not copy it into the update folder | `PARAM.SFO` sits next to `USRDIR`; its `APP_VER` is 01.29 |
 | Decrypted 1.29 EBOOT | The file `EBOOT.elf`, or the folder that holds it. It is made from the 1.29 update's `USRDIR/EBOOT.BIN` (in the update folder, for example `dev_hdd0/game/BCUS98116/USRDIR`; the 1.29 EBOOT is the same file in every region), not from the disc's `PS3_GAME/USRDIR/EBOOT.BIN` | A 64-bit PowerPC ELF file, not the encrypted `EBOOT.BIN` (E1) | The disc's EBOOT, which is version 1.01: the setup's EBOOT page refuses it and names the update's `USRDIR` folder, and the first-run check stops on it (E1) | The file starts with the letters `ELF`; an encrypted file starts with `SCE`. The 1.29 one is 16,455,144 bytes, the disc's 1.01 one 16,381,928 |
 
 **Pick the folder or the file that holds the input.** Setup can offer the sole ISO in a folder with no
@@ -114,9 +145,15 @@ The reason names the input and the path, so a disc and an update given the wrong
 Before the build starts, the setup shows one page with five lines: the disc dump, the 1.29 update, the decrypted EBOOT, the install folder, and the PC. Each line is `OK`, `WARN` (may still work) or `FIX`. A `FIX` line names the file or folder, says what is wrong and what to bring instead, for example:
 
 - "EBOOT.BIN at ... is still encrypted (SELF). The setup needs EBOOT.elf decrypted from your own 1.29 update."
-- "The update at ... is 1.27 of BCES00081. The setup needs 1.29 for the same region as your disc (BCUS98116)." (Another
+- "The update at ... is 1.27 of BCES00081. The setup needs 1.29 for the same region as your disc (BCUS98116). For
+  BCUS98116, install 1.28, then 1.29, into the same folder: UP9000-BCUS98116_00-DKILLZONE2000001-A0128-V0100-PE.pkg
+  (93,569,456 bytes), then UP9000-BCUS98116_00-DKILLZONE2000001-A0129-V0100-PE.pkg (16,574,416 bytes)." (Another
   version of your own region's update is a WARN: "The port is built and tested for 1.29; other versions are untested
-  and may fail.")
+  and may fail." For 1.28 alone it adds: "Install the 1.29 package ... on top of it, into the same folder.")
+- "1.29 update: no USRDIR/patch_data_ps3/ (the update's patch files); without them the game stops at the main menu;
+  likely cause: 1.29 was installed without 1.28 first (1.29 is not cumulative): install the 1.28 package
+  UP9000-BCUS98116_00-DKILLZONE2000001-A0128-V0100-PE.pkg (93,569,456 bytes), then
+  UP9000-BCUS98116_00-DKILLZONE2000001-A0129-V0100-PE.pkg (16,574,416 bytes) again, into the same folder"
 - "Wrong game: the disc dump at ... is ... (its title id), not Killzone 2."
 - "The ISO at ... is encrypted.", a OneDrive install folder, an install folder under a folder named `tests` (the build's toolkit would leave out its own sources), or a folder so long that the deepest file would pass Windows' 260-character limit.
 - The PC: no AVX or FMA3 in the CPU, or no Direct3D 12 graphics device.
@@ -143,9 +180,9 @@ A `WARN` lets it go on. The full log is next to the installer (or in the install
 | D3 | OK / FAIL | The game archive is missing, too small, does not start with `PSAR` (not an archive, or still encrypted), or its parts have a gap (the missing part is named) | Copy or dump the disc again; check that all parts `.66600`, `.66601`, ... are there |
 | A1 | OK / WARN / FAIL | The archive is compared with the known archive of the disc's region (it reads the whole archive once; the result is kept, so later starts do not read it again). OK: it matches. WARN: it differs (a damaged or changed copy, or a printing of the disc not seen yet), or it could not be compared. FAIL: it is another region's archive, so the dump mixes two discs | If the game does not start or stops while loading, copy or dump the disc again; for a FAIL, dump one disc again, all of it |
 | U0 | WARN / FAIL | No update folder was given (WARN), or it was not found (FAIL) | Pick the update folder |
-| U1 | OK / WARN / FAIL | FAIL: its `PARAM.SFO` is missing or unreadable, its title id is not the disc's (another region's update: both are named), or it is the disc's own (category DG: the disc's `PS3_GAME` folder was given as the update). WARN: its version is not 01.29 | Pick the 1.29 update folder of the disc's region |
+| U1 | OK / WARN / FAIL | FAIL: its `PARAM.SFO` is missing or unreadable, its title id is not the disc's (another region's update: both are named), or it is the disc's own (category DG: the disc's `PS3_GAME` folder was given as the update). WARN: its version is not 01.29 (for 1.28 it names the 1.29 package to install on top). A FAIL names the two update packages of the disc's region | Pick the 1.29 update folder of the disc's region: 1.28, then 1.29, installed into it |
 | U2 | OK / FAIL | `USRDIR/EBOOT.BIN` is missing in the update folder | Pick the folder that holds `PARAM.SFO` and `USRDIR` |
-| U3 | OK / FAIL | `USRDIR/added_data_ps3.psarc` is missing or does not start with `PSAR`, or the `USRDIR/patch_data_ps3` folder is missing: the update's data would be missing | Use a complete update folder |
+| U3 | OK / FAIL | `USRDIR/added_data_ps3.psarc` is missing or does not start with `PSAR`, or the `USRDIR/patch_data_ps3` folder is missing: the update's data would be missing. When the update says 01.29 and the data is absent, the message names the likely cause, 1.29 installed without 1.28 first, and the two packages of the disc's region; otherwise it names the two packages | Install the 1.28 package of your region, then 1.29 again, into the same folder ([The update: 1.28, then 1.29](#the-update-128-then-129)); for a damaged archive, install both again |
 | E1 | OK / WARN / FAIL | FAIL: no decrypted `EBOOT.elf` was found; "This EBOOT is an encrypted SELF, not an ELF"; "This file is not a PS3 executable"; or "This EBOOT is Killzone 2 1.01 ..., the disc's own version" (or another known version). Each FAIL names the EBOOT this release needs, such as "Killzone 2 1.29 (BCUS98116, US)". WARN: an unknown size | Pick the decrypted EBOOT of the 1.29 update, from the update's `USRDIR` folder |
 | H1 | OK / WARN / FAIL | The EBOOT is compared with the known Killzone 2 EBOOTs, by SHA-256, else by its program segments. OK: the US 1.29 EBOOT (tested). WARN: the 1.29 EBOOT of an untested region; "Wrong region" (a known EBOOT of another region than the disc's); "Your EBOOT is the 1.29 size but its contents differ from a clean copy. It may be patched or damaged." (unknown or modified); an EBOOT that matches no known build; or the comparison could not be made. FAIL: "a build this port does not run", or a known EBOOT whose status this check does not know | For "contents differ": make it again from your own 1.29 update's `EBOOT.BIN`, without patches, and pick the new file. For a FAIL: pick the 1.29 EBOOT |
 

@@ -113,7 +113,10 @@ def main():
         # update: another version of another region
         eu = make_update(os.path.join(tmp, "eu"), app_ver="01.27", title_id="BCES00081")
         s, _ = slots(**dict(good, update=eu))
-        want = f"The update at {eu} is 1.27 of BCES00081. The setup needs 1.29 for the same region as your disc (BCUS98116)."
+        want = (f"The update at {eu} is 1.27 of BCES00081. The setup needs 1.29 for the same region as your disc (BCUS98116)."
+                " For BCUS98116, install 1.28, then 1.29, into the same folder: "
+                "UP9000-BCUS98116_00-DKILLZONE2000001-A0128-V0100-PE.pkg (93,569,456 bytes), then "
+                "UP9000-BCUS98116_00-DKILLZONE2000001-A0129-V0100-PE.pkg (16,574,416 bytes).")
         check(s["update"]["state"] == "wrong" and s["update"]["reason"] == want, "update: wrong version and region",
               s["update"])
         old = make_update(os.path.join(tmp, "old"), app_ver="01.27")
@@ -121,6 +124,24 @@ def main():
         want = (f"The update at {old} is 1.27 of BCUS98116. The port is built and tested for 1.29; other versions are "
                 "untested and may fail.")
         check(s["update"]["state"] == "warn" and s["update"]["reason"] == want, "update: another version = may still work",
+              s["update"])
+        # 2026-12-09 (two player reports): 1.28 alone is a WARN naming the 1.29 package to install on top; 1.29
+        # without the update's data names 1.28 as the likely cause on the check page; 01.27 gets neither (control)
+        v128 = make_update(os.path.join(tmp, "v128"), app_ver="01.28")
+        s, _ = slots(**dict(good, update=v128))
+        check(s["update"]["state"] == "warn" and s["update"]["reason"].endswith(
+            "Install the 1.29 package UP9000-BCUS98116_00-DKILLZONE2000001-A0129-V0100-PE.pkg (16,574,416 bytes) on top "
+            "of it, into the same folder."), "update: 1.28 alone names the 1.29 package", s["update"])
+        check("Install the 1.29 package" not in want, "update: 01.27 gets no 1.29-on-top line (control)")
+        no_data = make_update(os.path.join(tmp, "nodata"))
+        shutil.rmtree(os.path.join(no_data, "USRDIR", fc.UPDATE_PATCH_DIR))
+        s, _ = slots(**dict(good, update=no_data))
+        check(s["update"]["state"] == "wrong" and "installed without 1.28 first" in s["update"]["reason"]
+              and "UP9000-BCUS98116_00-DKILLZONE2000001-A0128-V0100-PE.pkg (93,569,456 bytes)" in s["update"]["reason"],
+              "update: 1.29 without its data names the missing 1.28 on the check page", s["update"])
+        s, _ = slots(**dict(good, update=os.path.join(tmp, "no-such-update")))
+        check(s["update"]["state"] == "missing" and s["update"]["reason"].endswith(
+            "1.28, then 1.29, installed into the same folder."), "update: a missing folder says 1.28, then 1.29",
               s["update"])
 
         # folder: OneDrive, tests, long path

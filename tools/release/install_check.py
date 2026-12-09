@@ -125,19 +125,24 @@ def update_slot(r, update, dump):
     disc = (r.facts.get("disc") or {}).get("TITLE_ID") or fc.update_id(r, dump)
     uid, ver = upd.get("TITLE_ID"), upd.get("APP_VER")
     if uid and ver and disc in fc.REGIONS and uid != disc and upd.get("CATEGORY") != "DG":
+        pk = fc.packages_text(disc)   # the disc's two packages (2026-12-09)
         return "wrong", (f"The update at {update} is {_ver(ver)} of {uid}. The setup needs 1.29 for the same region "
-                         f"as your disc ({disc}).")
+                         f"as your disc ({disc})." + (f" For {disc}, {pk}." if pk else ""))
     fails = [c for c in cs if c["level"] == "FAIL"]
     if disc not in fc.REGIONS:   # the disc is not Killzone 2 (its own slot says so): no region to compare with yet
         fails = [c for c in fails if "differs from the disc's" not in c["message"]]
     if fails:
         if any(c["code"] == "U0" for c in fails):
             return "missing", (f"No update folder at {update}. The setup needs the installed 1.29 update of your "
-                               f"disc's region (dev_hdd0{os.sep}game{os.sep}{disc}).")
+                               f"disc's region (dev_hdd0{os.sep}game{os.sep}{disc}): 1.28, then 1.29, installed into "
+                               "the same folder.")
         return "wrong", _reason_line(r, fc.INPUT_LABELS["update"]) or "; ".join(c["message"] for c in fails)
     if ver and ver != fc.UPDATE_APP_VER:   # untested, not refused (maintainer review of an earlier change)
+        p = fc.UPDATE_PACKAGES.get(disc if disc in fc.UPDATE_PACKAGES else uid)
+        more = (f" Install the 1.29 package {p[1][1]} ({p[1][2]:,} bytes) on top of it, into the same folder."
+                if ver == fc.PREVIOUS_APP_VER and p else "")
         return "warn", (f"The update at {update} is {_ver(ver)} of {uid}. The port is built and tested for 1.29; "
-                        "other versions are untested and may fail.")
+                        "other versions are untested and may fail." + more)
     warns = [c["message"] for c in cs if c["level"] == "WARN"]
     if warns:
         return "warn", f"May still work: {update}: " + " ".join(w.rstrip(".") + "." for w in warns)
