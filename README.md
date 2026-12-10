@@ -13,7 +13,7 @@ An unofficial fan port by static recompilation.</p>
 </p>
 
 <p align="center">
-  <a href="https://github.com/undecuple/project-pyrrhus/actions/workflows/ci.yml"><img alt="CI" src="https://img.shields.io/github/actions/workflow/status/undecuple/project-pyrrhus/ci.yml?label=CI&style=flat-square&labelColor=17130f"></a> <!-- version --><a href="https://github.com/undecuple/project-pyrrhus/releases/tag/v0.1.14"><img alt="release 0.1.14" src="https://img.shields.io/badge/release-0.1.14-b4500f?style=flat-square&labelColor=17130f"></a><!-- /version -->
+  <a href="https://github.com/undecuple/project-pyrrhus/actions/workflows/ci.yml"><img alt="CI" src="https://img.shields.io/github/actions/workflow/status/undecuple/project-pyrrhus/ci.yml?label=CI&style=flat-square&labelColor=17130f"></a> <!-- version --><a href="https://github.com/undecuple/project-pyrrhus/releases/tag/v0.1.15"><img alt="release 0.1.15" src="https://img.shields.io/badge/release-0.1.15-b4500f?style=flat-square&labelColor=17130f"></a><!-- /version -->
   <a href="https://github.com/undecuple/project-pyrrhus/releases"><img alt="Downloads" src="https://img.shields.io/github/downloads/undecuple/project-pyrrhus/total?style=flat-square&color=b4500f&labelColor=17130f"></a>
   <a href="https://github.com/undecuple/project-pyrrhus/stargazers"><img alt="Stars" src="https://img.shields.io/github/stars/undecuple/project-pyrrhus?style=flat-square&color=b4500f&labelColor=17130f"></a>
 </p>
@@ -48,7 +48,7 @@ An unofficial fan port by static recompilation.</p>
 
 ## Status
 
-**Status:** <!-- version -->[v0.1.14](https://github.com/undecuple/project-pyrrhus/releases/tag/v0.1.14)<!-- /version --> is an early, experimental release, partly playable. The intro movie plays, the menus run with sound, and the first level loads and can be played. Speed was below the PS3's 30 frames per second in our scripted runs (dated figures in [KNOWN_ISSUES](docs/KNOWN_ISSUES.md#frame-rate)). The Windows release uses Direct3D 12. An experimental native macOS build from source uses Metal.
+**Status:** <!-- version -->[v0.1.15](https://github.com/undecuple/project-pyrrhus/releases/tag/v0.1.15)<!-- /version --> is an early, experimental release, partly playable. The intro movie plays, the menus run with sound, and the first level loads and can be played. Speed was below the PS3's 30 frames per second in our scripted runs (dated figures in [KNOWN_ISSUES](docs/KNOWN_ISSUES.md#frame-rate)). The Windows release uses Direct3D 12. An experimental native macOS build from source uses Metal.
 
 | | | | |
 |---|---|---|---|
@@ -85,7 +85,7 @@ Optional features, in the same three states (both new in 0.1.7):
 
 **Install:**
 
-1. Download `Project-Pyrrhus-setup.exe` (or the portable zip, `Project-Pyrrhus-<version>-Windows-x64.zip`; up to v0.1.13 it was named `-portable.zip`) from <!-- version -->[v0.1.14](https://github.com/undecuple/project-pyrrhus/releases/tag/v0.1.14)<!-- /version --> on the [releases page](https://github.com/undecuple/project-pyrrhus/releases). Releases up to v0.1.13 were pre-releases; later ones are full releases, still early and experimental. You should see the file in your Downloads folder.
+1. Download `Project-Pyrrhus-setup.exe` (or the portable zip, `Project-Pyrrhus-<version>-Windows-x64.zip`; up to v0.1.13 it was named `-portable.zip`) from <!-- version -->[v0.1.15](https://github.com/undecuple/project-pyrrhus/releases/tag/v0.1.15)<!-- /version --> on the [releases page](https://github.com/undecuple/project-pyrrhus/releases). Releases up to v0.1.13 were pre-releases; later ones are full releases, still early and experimental. You should see the file in your Downloads folder.
 2. Run it and point it at your disc dump, the 1.29 update and the decrypted EBOOT. If you play in RPCS3, "Use my RPCS3 install" fills in the paths it finds. Pick any missing inputs yourself. Setup checks your files and names any problems.
 3. Let it build. The first start translates and builds the game's code on your PC, which takes a while (about 18 minutes with four jobs). No game code, assets or keys are shipped or downloaded.
 4. Start the game from the launcher. You should see the intro movie, then the menus.

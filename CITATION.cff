@@ -1,8 +1,8 @@
 cff-version: 1.2.0
 message: "If you use this work, please cite it as below and keep the MIT licence notice with any copied code."
 title: "Project Pyrrhus"
-version: "0.1.14"
-date-released: "2026-11-30"
+version: "0.1.15"
+date-released: "2026-12-10"
 type: software
 authors:
   - alias: undecuple

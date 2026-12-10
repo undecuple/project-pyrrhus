@@ -4,7 +4,7 @@ All notable changes for players, newest first, in the style of [Keep a Changelog
 port is early and experimental (partly playable): see [RELEASE-CRITERIA.md](docs/RELEASE-CRITERIA.md). Versions follow
 `vMAJOR.MINOR.PATCH`; up to `v0.1.13` every release was a GitHub pre-release, from `v0.1.14` they are full releases.
 
-## [Unreleased]
+## [0.1.15] - 2026-12-10 (release)
 
 ### Added
 - **Faster texture checks, opt-in and untested in play (PR #105 by @Simon3Sarkis, patch 6108):** with `LD_GV_WW=1` the guest-validate pass skips hashing a surface whose memory was not written since its last check. Off by default.

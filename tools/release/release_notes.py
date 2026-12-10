@@ -119,8 +119,8 @@ def notes(version, entry, first=False, today=None):
         *over,
         f"See [CHANGELOG.md]({blob}/CHANGELOG.md) for the full list.",
         f"Windows installer (Project-Pyrrhus-setup.exe, recommended) and portable zip ({release_version.zip_name(version)}). You need your own Killzone 2 disc "
-        "dump (US, BCUS98116; the European, Asian and Japanese discs are accepted but untested), the 1.29 update of the "
-        "same region and a decrypted EBOOT made from your own copy; none of them is included "
+        "dump (US, BCUS98116; the European, Asian and Japanese discs are accepted but untested), the 1.28 and then "
+        "the 1.29 update of the same region, installed into the same folder, and a decrypted EBOOT made from your own copy; none of them is included "
         f"or downloaded. What each must contain: [docs/GETTING-FILES.md]({blob}/docs/GETTING-FILES.md). SHA-256 sums: "
         "SHA256SUMS (and the .sha256 files). What goes online: "
         f"[docs/PRIVACY.md]({blob}/docs/PRIVACY.md).",
