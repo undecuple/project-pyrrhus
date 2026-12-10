@@ -40,8 +40,9 @@ typedef struct {
 } kz2_gameplay_cfg;
 
 /* The build's default for [audio] stereo = auto: 0 = surround reported (5.1 folded to stereo), 1 = stereo reported.
- * ENHANCEMENT, issue #119: changing the default is this one line (D76: off until a timed A/B and a live check). */
-#define KZ2_AUDIO_STEREO_DEFAULT 0
+ * ENHANCEMENT, issue #119: changing the default is this one line. 1 since an earlier change (D76 had it off
+ * until a live check): the game makes its own stereo mix. Not yet heard in the game. */
+#define KZ2_AUDIO_STEREO_DEFAULT 1
 
 #define KZ2_DSU_PORT_DEFAULT 26760   /* the port DSU servers (DS4Windows, SteamDeckGyroDSU, ...) listen on by default */
 

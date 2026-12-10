@@ -17,6 +17,9 @@
 #endif
 
 extern int (*g_kz2_native_gate[KZ2_NATIVE_SLOTS])(spu_context*);   /* generated spu_workloads.c (tools/spu/gen_spu_register.py) */
+/* Issue #142: 1 = this slot's image is not the KZ2 1.29 image its native code was made for; lift_spu.py left its gate
+ * lines out, so nothing is installed there (generated spu_workloads.c). */
+extern const unsigned char g_kz2_native_gate_off[KZ2_NATIVE_SLOTS];
 
 long kz2_native_calls_sum(int slot)
 {
@@ -242,6 +245,14 @@ static void add(const kz2_native_entry* t, unsigned n)
     for (unsigned i = 0; i < n; i++) {
         const kz2_native_entry* e = &t[i];
         if (e->slot < 0 || e->slot >= KZ2_NATIVE_SLOTS) continue;
+        if (g_kz2_native_gate_off[e->slot]) {
+            /* Issue #142: say so when the flag asks for it; the image runs its translated SPU code. */
+            if (enabled_by(e) || s_rec_dir || s_tog[e->slot])
+                fprintf(stderr, "[native] %s %s 0x%05X %s off (slot %d): this EBOOT's image differs from the KZ2 1.29 "
+                        "one its native code was made for (the SPU lift said so); the translated code runs\n", e->job,
+                        e->image, e->addr, e->kind, e->slot);
+            continue;
+        }
         s_ent[e->slot] = e;
         add_one(e);
         add_skip(e);

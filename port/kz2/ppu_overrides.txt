@@ -88,3 +88,15 @@
 003F9870  # 1.29 luaV_gettable(L, t, key, val): logs a bad L or t with its caller (lr); lifted runs (#49)
 007C3A0C  # libc longjmp: restore guest registers, then unwind to the host setjmp continuation (issue 49)
 00767B78  # 1.29 UPnP gateway search start (obj, service type, callback): answered "no gateway" (0xD6D9) without a send, kz2_upnp.h; KZ2_UPNP=search
+00398480  # 1.29 command context buffer-full wrapper (ctx, words) -> callback at ctx+0xC: KZ2_WALK_STATE_FILTER bumps the shadow epoch (v1.01 not mapped)
+00399E98  # 1.29 walker state setter (ctx, method, value & 0xFF): KZ2_WALK_STATE_FILTER, port/kz2/kz2_walk_state.cpp (decomp an earlier change)
+00399920  # 1.29 walker state setter 0x324 colour mask + 0x370: KZ2_WALK_STATE_FILTER
+0039B5E8  # 1.29 walker state setter 0x1830: KZ2_WALK_STATE_FILTER (tracked, never left out)
+0039B568  # 1.29 walker state setter 0x1834: KZ2_WALK_STATE_FILTER (tracked, never left out)
+00399898  # 1.29 walker state setter 0xA70: KZ2_WALK_STATE_FILTER
+00399340  # 1.29 walker state setter 0xA6C: KZ2_WALK_STATE_FILTER
+00399C30  # 1.29 walker state setter 0x310 + 0x36C: KZ2_WALK_STATE_FILTER
+00399B78  # 1.29 walker state setter 0x314 (2 words): KZ2_WALK_STATE_FILTER
+00399AE0  # 1.29 walker state setter 0x320: KZ2_WALK_STATE_FILTER
+00399CC8  # 1.29 walker state setter 0x308 (2 words): KZ2_WALK_STATE_FILTER
+00399DE8  # 1.29 walker state setter 0x1D78: KZ2_WALK_STATE_FILTER (tracked, never left out)

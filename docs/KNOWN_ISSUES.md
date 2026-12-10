@@ -52,8 +52,9 @@ If something does not start, see [TROUBLESHOOTING.md](TROUBLESHOOTING.md). If yo
 
 ## Audio
 
-- **Stereo only.** The PS3 outputs 5.1 or 7.1; the port decodes the movies' 5.1 tracks and the game's multichannel
-  output, then mixes everything down to stereo. There is no surround output yet.
+- **Stereo only.** The PS3 outputs 5.1 or 7.1; the port has no surround output yet. In development builds after
+  v0.1.15 the game is told the output is stereo and makes its own stereo mix (not yet tried in the game); with
+  `stereo = 0` under `[audio]` in `gameplay.ini` it mixes 5.1 and the port folds that down to stereo, as up to v0.1.15.
 - **Movies:** the intro movie plays with picture and sound; it is the only one of the game's 28 movies tried so far. In
   an early test its sound crackled; a fix is in and a later test heard no crackle, but it has not been checked on other
   machines.

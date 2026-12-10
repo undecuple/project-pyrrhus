@@ -1,0 +1,229 @@
+KZ2 6127: LD_VTX_SAME_COUNT=1, counters for vertex arrays fetched again with
+the same source range and the same bytes (lead from the Ratchet & Clank port). Counting only, no decision
+reads them; off by default (unset, empty or "0"); the default output is unchanged (one load and branch per draw).
+Per draw in fetch_batches_hoisted (the default vertex path), after rsx_vertex_fetch_plan_prepare: for each enabled
+attribute with a mapped element range (the span ld_vc_spans of patch 2047 uses: location, guest offset, length) a
+full 64-bit content hash (rsx_vtx_same.h ld_vsm_hash, every byte) and a lookup in two open-addressed tables (this
+frame, previous frame; frame = g_ld_frames). Counts: fetches and bytes, same-range (fetched the previous frame too),
+unchanged (and its hash equal), dup-in-frame, unranged (no mapped range: divider or unmapped arrays), overflow (table
+probe limit), and the hashing time. Interleaved attributes of one buffer count once each. A draw replayed by the
+vertex cache (LD_VTX_CACHE, off by default) fetches nothing and is not counted.
+One line per second:
+  [perf-vtxsame] t=Ns frames F fetches N bytes B MB | same-range r (p%) R MB | unchanged u (p%) U MB (p% of bytes) |
+  dup-in-frame d unranged x overflow o | hash T ms
+plus "[perf-vtxsame] on (LD_VTX_SAME_COUNT, patch 6127): one line per second" once. Logic in
+libs/video/rsx_vtx_same.h (new); host test tools/runtime/test_vtx_same.sh.
+
+--- a6127/libs/video/rsx_live_draw.c	2026-12-09 14:30:16.866157505 -0600
++++ b6127/libs/video/rsx_live_draw.c	2026-12-09 14:30:16.867157527 -0600
+@@ -13172,6 +13172,53 @@
+         }
+ }
+ 
++/* KZ2 patch 6127: LD_VTX_SAME_COUNT=1, the unchanged-vertex-array counters (rsx_vtx_same.h), one
++ * "[perf-vtxsame]" line per second. Counted in the hoisted fetch (the default vertex path, RSX_VERTEX_MODE C, H or M)
++ * after the fetch plan is prepared, so GPU-fetched (2076) and CPU-fetched draws both count; a draw replayed by the
++ * vertex cache (LD_VTX_CACHE, off by default) fetches nothing and is not counted. Off by default: one load and
++ * branch per draw. */
++#include "rsx_vtx_same.h"
++static int g_ld_vsm_on = -1;   /* -1 = LD_VTX_SAME_COUNT not read yet */
++static ld_vsm_t g_ld_vsm;
++static double g_ld_vsm_ns_per_tick;
++
++static u64 ld_vsm_now_ns(void)
++{
++    LARGE_INTEGER c; QueryPerformanceCounter(&c);
++    return (u64)((double)c.QuadPart * g_ld_vsm_ns_per_tick);
++}
++
++static void ld_vsm_draw(void)
++{
++    if (g_ld_vsm_on < 0) {
++        g_ld_vsm_on = ld_vsm_parse(getenv("LD_VTX_SAME_COUNT"));   /* LD_VTX_SAME_COUNT=1 only counts vertex arrays fetched again unchanged ([perf-vtxsame] once a second); default off. */
++        if (g_ld_vsm_on && !ld_vsm_init(&g_ld_vsm)) {
++            fprintf(stderr, "[perf-vtxsame] off: no memory for the range tables\n");
++            g_ld_vsm_on = 0;
++        }
++        if (!g_ld_vsm_on) return;
++        LARGE_INTEGER f; QueryPerformanceFrequency(&f);
++        g_ld_vsm_ns_per_tick = 1e9 / (double)f.QuadPart;
++        fprintf(stderr, "[perf-vtxsame] on (LD_VTX_SAME_COUNT, patch 6127): one line per second\n");
++    }
++    ld_vsm_frame(&g_ld_vsm, g_ld_frames);
++    const u64 t0 = ld_vsm_now_ns();
++    for (u32 slot = 0; slot < dc.layout.count; slot++) {
++        const rsx_vertex_fetch_attr* f = &dc.fetch_plan.attr[dc.layout.attrs[slot]];
++        if (!f->desc.type || !f->desc.size) continue;
++        if (!f->stable_base || f->stable_last < f->stable_first) { g_ld_vsm.unranged++; continue; }
++        /* the element range ld_vc_spans uses (patch 2047) */
++        const u64 a = (u64)dc.fetch_plan.base_offset + f->desc.offset + (u64)f->stable_first * f->stride;
++        const u64 len = (u64)(f->stable_last - f->stable_first) * f->stride + f->elem_size;
++        if (a + len > 0x100000000ull || !len) { g_ld_vsm.unranged++; continue; }
++        ld_vsm_note(&g_ld_vsm, f->desc.location, (u32)a, (u32)len, ld_vsm_hash(f->stable_base, (u32)len));
++    }
++    const u64 t1 = ld_vsm_now_ns();
++    g_ld_vsm.hash_ns += t1 - t0;
++    char line[512];
++    if (ld_vsm_tick(&g_ld_vsm, t1, line, sizeof line)) fputs(line, stderr);
++}
++
+ static void fetch_batches_hoisted(
+     const rsx_vertex_layout_plan* layout, int packed_payload)
+ {
+@@ -13257,6 +13304,7 @@
+         (rsx_vertex_guest_ptr_fn)g.guest_ptr, g.guest_user);
+     rsx_vertex_fetch_plan_set_inline(&dc.fetch_plan, &g.rsx, dc.inl, dc.inl_bytes);
+     rsx_vertex_fetch_plan_prepare(&dc.fetch_plan, dc.refs, dc.n_refs);
++    if (g_ld_vsm_on) ld_vsm_draw();   /* KZ2 patch 6127 (LD_VTX_SAME_COUNT) */
+     for (u32 slot = 0; slot < layout->count; slot++) {
+         const u32 attr = layout->attrs[slot];
+         if (dc.fetch_plan.attr[attr].desc.frequency >= 2)
+--- /dev/null
++++ b6127/libs/video/rsx_vtx_same.h	1969-12-31 18:00:00.000000000 -0600
+@@ -0,0 +1,146 @@
++/* KZ2 patch 6127: LD_VTX_SAME_COUNT, the unchanged-vertex-array counters, the pure part.
++ *
++ * Lead from the Ratchet & Clank port: many vertex arrays are fetched again every frame with the same
++ * source range and the same bytes. Per vertex-array fetch (one enabled attribute of a draw, its element range from the
++ * fetch plan: location, guest offset, length) this counts:
++ *   - fetches and their bytes;
++ *   - "same-range": the same (location, offset, length) was also fetched in the previous frame;
++ *   - "unchanged": of those, the content hash equals the one recorded for that range in the previous frame;
++ *   - "dup-in-frame": the range was already fetched earlier in the same frame.
++ * The content hash is a full 64-bit hash of every byte (ld_vsm_hash, 8 bytes per step), not a sample, so a changed
++ * byte anywhere is seen (bar a 64-bit collision). Two open-addressed tables (this frame, the previous frame) with
++ * generation stamps, so a frame change costs no clear. Interleaved attributes of one buffer are separate fetches
++ * (their bytes count once per attribute). Walker-only (one thread). Counting only: no decision reads it.
++ * One line per second: "[perf-vtxsame] ...". Host test: tools/runtime/test_vtx_same.sh. */
++#pragma once
++#include <stdint.h>
++#include <stdio.h>
++#include <stdlib.h>
++#include <string.h>
++
++#ifndef LD_VSM_SLOTS
++#define LD_VSM_SLOTS 65536u   /* per table, a power of two (tests make it small) */
++#endif
++#define LD_VSM_PROBE 32u
++
++typedef struct { uint32_t gen, loc, off, len; uint64_t h; } ld_vsm_slot;
++
++typedef struct {
++    ld_vsm_slot* tab[2];    /* tab[cur] = this frame, tab[cur ^ 1] = the previous frame */
++    uint32_t gen[2];        /* a slot is live when its gen equals its table's gen */
++    int cur;
++    uint32_t frame;
++    int have_frame;
++    uint64_t frames, fetches, bytes, same_n, same_bytes, unch_n, unch_bytes, dup_n, unranged, overflow, hash_ns;
++    int started;
++    uint64_t t0_ns, last_ns;
++} ld_vsm_t;
++
++/* LD_VTX_SAME_COUNT: unset, empty or "0" = off; anything else = on. */
++static inline int ld_vsm_parse(const char* e) { return e && e[0] && strcmp(e, "0") != 0; }
++
++static inline int ld_vsm_init(ld_vsm_t* s)
++{
++    memset(s, 0, sizeof *s);
++    s->tab[0] = (ld_vsm_slot*)calloc(LD_VSM_SLOTS, sizeof(ld_vsm_slot));
++    s->tab[1] = (ld_vsm_slot*)calloc(LD_VSM_SLOTS, sizeof(ld_vsm_slot));
++    if (!s->tab[0] || !s->tab[1]) { free(s->tab[0]); free(s->tab[1]); s->tab[0] = s->tab[1] = NULL; return 0; }
++    s->gen[0] = 1; s->gen[1] = 2;   /* calloc'd slots have gen 0: neither table's gen, so both start empty */
++    return 1;
++}
++
++/* A full-content hash: 8 bytes per step (unaligned reads by memcpy), the tail byte by byte, the length mixed in. */
++static inline uint64_t ld_vsm_hash(const void* p, uint32_t len)
++{
++    const unsigned char* b = (const unsigned char*)p;
++    uint64_t h = 0x9E3779B97F4A7C15ull ^ ((uint64_t)len * 0xFF51AFD7ED558CCDull);
++    uint32_t i = 0;
++    for (; i + 8u <= len; i += 8u) {
++        uint64_t w; memcpy(&w, b + i, 8);
++        h ^= w * 0xC2B2AE3D27D4EB4Full;
++        h = ((h << 31) | (h >> 33)) * 0x9E3779B97F4A7C15ull;
++    }
++    for (; i < len; i++) { h ^= b[i]; h *= 0x100000001B3ull; }
++    h ^= h >> 33; h *= 0xFF51AFD7ED558CCDull; h ^= h >> 33;
++    return h;
++}
++
++static inline uint32_t ld_vsm_slot_of(uint32_t loc, uint32_t off, uint32_t len)
++{
++    uint64_t k = ((uint64_t)off << 32) ^ ((uint64_t)len << 1) ^ loc;
++    k *= 0x9E3779B97F4A7C15ull;
++    return (uint32_t)(k >> 40) & (LD_VSM_SLOTS - 1u);
++}
++
++/* Find (loc, off, len) in table t; returns the slot, or NULL. With insert, an empty slot is taken (NULL when full). */
++static inline ld_vsm_slot* ld_vsm_find(ld_vsm_t* s, int t, uint32_t loc, uint32_t off, uint32_t len, int insert,
++                                       int* found)
++{
++    uint32_t i = ld_vsm_slot_of(loc, off, len);
++    *found = 0;
++    for (uint32_t p = 0; p < LD_VSM_PROBE; p++, i = (i + 1u) & (LD_VSM_SLOTS - 1u)) {
++        ld_vsm_slot* e = &s->tab[t][i];
++        if (e->gen != s->gen[t]) {
++            if (!insert) return NULL;
++            e->gen = s->gen[t]; e->loc = loc; e->off = off; e->len = len; e->h = 0;
++            return e;
++        }
++        if (e->loc == loc && e->off == off && e->len == len) { *found = 1; return e; }
++    }
++    return NULL;
++}
++
++/* Call before the fetches of a draw with the walker's frame number: a new frame makes this frame's table the
++ * previous one and starts an empty one (a new generation; generations skip 0 so calloc'd slots never match). */
++static inline void ld_vsm_frame(ld_vsm_t* s, uint32_t frame)
++{
++    if (s->have_frame && frame == s->frame) return;
++    if (s->have_frame) {
++        s->cur ^= 1;
++        uint32_t g = s->gen[0] > s->gen[1] ? s->gen[0] : s->gen[1];
++        s->gen[s->cur] = g + 1u ? g + 1u : 1u;
++        s->frames++;
++    }
++    s->have_frame = 1;
++    s->frame = frame;
++}
++
++/* One vertex-array fetch of len bytes at (loc, off) whose content hash is h. */
++static inline void ld_vsm_note(ld_vsm_t* s, uint32_t loc, uint32_t off, uint32_t len, uint64_t h)
++{
++    s->fetches++; s->bytes += len;
++    int found = 0;
++    const ld_vsm_slot* pv = ld_vsm_find(s, s->cur ^ 1, loc, off, len, 0, &found);
++    if (pv && found) {
++        s->same_n++; s->same_bytes += len;
++        if (pv->h == h) { s->unch_n++; s->unch_bytes += len; }
++    }
++    ld_vsm_slot* e = ld_vsm_find(s, s->cur, loc, off, len, 1, &found);
++    if (!e) { s->overflow++; return; }
++    if (found) s->dup_n++;
++    e->h = h;   /* the last content seen this frame is what the next frame compares with */
++}
++
++static inline double ld_vsm_pct(uint64_t a, uint64_t b) { return b ? 100.0 * (double)a / (double)b : 0.0; }
++
++/* As ld_rsc_tick: formats one line into buf and resets the per-second counts when a second has passed. */
++static inline int ld_vsm_tick(ld_vsm_t* s, uint64_t now_ns, char* buf, size_t cap)
++{
++    if (!s->started) { s->started = 1; s->t0_ns = s->last_ns = now_ns; return 0; }
++    if (now_ns - s->last_ns < 1000000000ull) return 0;
++    snprintf(buf, cap,
++             "[perf-vtxsame] t=%.0fs frames %llu fetches %llu bytes %.2fMB | same-range %llu (%.1f%%) %.2fMB"
++             " | unchanged %llu (%.1f%%) %.2fMB (%.1f%% of bytes) | dup-in-frame %llu unranged %llu overflow %llu"
++             " | hash %.2fms\n",
++             (double)(now_ns - s->t0_ns) / 1e9, (unsigned long long)s->frames, (unsigned long long)s->fetches,
++             (double)s->bytes / 1048576.0,
++             (unsigned long long)s->same_n, ld_vsm_pct(s->same_n, s->fetches), (double)s->same_bytes / 1048576.0,
++             (unsigned long long)s->unch_n, ld_vsm_pct(s->unch_n, s->fetches), (double)s->unch_bytes / 1048576.0,
++             ld_vsm_pct(s->unch_bytes, s->bytes),
++             (unsigned long long)s->dup_n, (unsigned long long)s->unranged, (unsigned long long)s->overflow,
++             (double)s->hash_ns / 1e6);
++    s->frames = s->fetches = s->bytes = s->same_n = s->same_bytes = s->unch_n = s->unch_bytes = 0;
++    s->dup_n = s->unranged = s->overflow = s->hash_ns = 0;
++    s->last_ns = now_ns;
++    return 1;
++}

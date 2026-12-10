@@ -169,8 +169,11 @@ def eboot_slot(r, elf, hashes=None):
         ver = (r.facts.get("eboot_elf") or {}).get("version")
         if any(c["code"] == "H1" and ("matches no known" in c["message"] or "contents differ" in c["message"]
                                       or "not identified" in c["message"]) for c in warns) or not ver:
+            sha = (r.facts.get("eboot_elf") or {}).get("sha256")
+            off = (" " + fc.NATIVE_OFF_TEXT.format(ver="1.29", sha=sha)) if sha and any(   # GitHub #142
+                c["code"] == "H1" and "slower translated code" in c["message"] for c in warns) else ""
             return "warn", (f"Unknown build, may still work: {name} at {elf} matches none of the Killzone 2 builds "
-                            "the port knows. If the build or the game fails, make EBOOT.elf again from your own "
+                            f"the port knows.{off} If the build or the game fails, make EBOOT.elf again from your own "
                             "1.29 update.")
         return "warn", f"May still work: {name} at {elf}: " + " ".join(c["message"].rstrip(".") + "." for c in warns)
     m = (r.facts.get("eboot_elf") or {}).get("match") or {}

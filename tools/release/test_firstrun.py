@@ -334,6 +334,21 @@ def main():
         check(r.version_mismatch() == "", "11b matching EBOOT accepted")
         c.facts = {"eboot_elf": {"version": None}}
         check(r.version_mismatch() == "", "11b unknown size: the check's warning only")
+        # GitHub #142: the check step's EBOOT hash is logged in every case (a match, no match, a FAIL), and nothing for
+        # output that is not the check's JSON or has no EBOOT facts (negative controls)
+        o142 = io.StringIO()
+        r142 = fr.Runner(c, [], None, out=o142)
+        r142.log_eboot_hash([json.dumps({"ok": True, "facts": {"eboot_elf": {
+            "path": "E.elf", "size": 16455144, "sha256": "e8" * 32,
+            "match": {"by": "sha256", "title_id": "BCUS98116", "app_ver": "01.29"}}}})])
+        r142.log_eboot_hash(["ARCHIVE-HASH x", json.dumps({"ok": False, "facts": {"eboot_elf": {
+            "path": "S.elf", "size": 64, "sha256": "ab" * 32}}})])
+        r142.log_eboot_hash(["not json"])
+        r142.log_eboot_hash([json.dumps({"ok": False, "facts": {}})])
+        t142 = o142.getvalue()
+        check(f"EBOOT sha256 {'e8' * 32} (E.elf, 16,455,144 bytes; known build 01.29 BCUS98116, by sha256)" in t142
+              and f"EBOOT sha256 {'ab' * 32} (S.elf, 64 bytes; not a known build)" in t142
+              and t142.count("EBOOT sha256") == 2, "#142 the EBOOT hash line in every case, none without facts")
         b11 = os.path.join(tmp, "b11")
         os.makedirs(os.path.join(b11, "obj"))
         outside = os.path.join(tmp, "outside")

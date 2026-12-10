@@ -87,6 +87,11 @@ def main():
         s, raw = slots(**dict(good, eboot=unk))
         check(s["eboot"]["state"] == "warn" and s["eboot"]["reason"].startswith("Unknown build, may still work")
               and ic.overall(raw) == "warn", "EBOOT: unknown build = may still work", s["eboot"])
+        # GitHub #142: the unknown build's line names its sha256 and the SPU jobs on translated code (still a warn)
+        check(f"Your EBOOT.elf is not the 1.29 build this version was tested with (sha256 {fc.file_sha256(unk)}); the "
+              "game will be built; any SPU job whose code differs from the tested build uses its slower translated code (the "
+              "first-run log names them)." in s["eboot"]["reason"],
+              "EBOOT: unknown build names its sha256 and the translated SPU jobs (#142)", s["eboot"])
         gone = os.path.join(tmp, "nowhere", "EBOOT.elf")
         s, _ = slots(**dict(good, eboot=gone))
         check(s["eboot"]["state"] == "missing" and gone in s["eboot"]["reason"], "EBOOT: missing file named", s["eboot"])

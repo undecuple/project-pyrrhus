@@ -19,7 +19,7 @@
 <header id="head">
 <div class="logo"><div class="wm"><p class="tag">Killzone 2 PC port</p><h1><span class="vh">Project Pyrrhus</span><img class="wm-logo" src="../assets/hub/logo.png" width="1600" height="240" alt=""></h1></div><span class="sticker">Work in progress</span></div>
 <ul class="util"><li><a href="https://github.com/undecuple/project-pyrrhus">GitHub</a></li><li><a href="https://github.com/undecuple/project-pyrrhus/releases">Releases</a></li><li><a href="https://github.com/undecuple/project-pyrrhus/blob/main/CHANGELOG.md">Changelog</a></li><li><a href="https://github.com/undecuple/project-pyrrhus/issues">Issues</a></li><li><a class="plainlink" href="plain.html">Plain page</a></li></ul>
-<a class="cta-box" href="#install"><b><!-- version -->v0.1.15<!-- /version --></b>early release download</a>
+<a class="cta-box" href="#install"><b><!-- version -->v0.1.16<!-- /version --></b>early release download</a>
 </header>
 <div class="frontend">
 <nav id="menu" aria-label="Sections">
@@ -166,6 +166,14 @@
 <h2 id="h-news">News</h2>
 <p class="lede">The newest release notes, newest first.</p>
 <article class="rel">
+<h3>v0.1.16</h3>
+<p class="meta">10 Dec 2026 · release</p>
+<ul class="rlist">
+<li><span class="kind">Fixed</span><strong>Setup, an EBOOT that is not the tested 1.29 build (issue #142):</strong> the first-run SPU lift no longer stops at step 4/7 when a job image in the EBOOT differs from the 1.29 one the native SPU code was made for: that job runs its translated code (correct, a little slower), and the lift prints one &quot;native gates off for ...&quot; line naming it. An EBOOT that differs only in padding or in its PPU code keeps all its native code. The setup now compares your decrypted EBOOT with the known 1.29 build and, when it matches neither by SHA-256 nor by its program segments, warns instead of failing: &quot;Your EBOOT.elf is not the 1.29 build this version was tested with (sha256 ...); the game will be built; any SPU job whose code differs from the tested build uses its slower translated code (the first-run log names them).&quot; The first-run log now shows the EBOOT&#x27;s SHA-256 in every case.</li>
+</ul>
+<p class="more"><a href="https://github.com/undecuple/project-pyrrhus/releases/tag/v0.1.16">Release page<span aria-hidden="true"> &gt;</span></a></p>
+</article>
+<article class="rel">
 <h3>v0.1.15</h3>
 <p class="meta">10 Dec 2026 · release</p>
 <ul class="rlist">
@@ -220,17 +228,6 @@
 </ul>
 <p class="more"><a href="https://github.com/undecuple/project-pyrrhus/releases/tag/v0.1.14">Release page<span aria-hidden="true"> &gt;</span></a></p>
 </article>
-<article class="rel">
-<h3>v0.1.13</h3>
-<p class="meta">13 Nov 2026 · pre-release</p>
-<ul class="rlist">
-<li><span class="kind">Added</span><strong>Online:</strong> an Online settings window (Start menu &gt; Online settings) to choose Off, a compatible server, or a community server you add yourself, one at a time. Killzone 2 does not play online yet; the choice is kept for later updates.</li>
-<li><span class="kind">Changed</span><strong>Performance:</strong> in busy scenes the renderer spends less time checking textures: it now asks Windows which memory pages were written instead of re-reading every texture each frame. In the busiest views of our scripted Corinth Sands runs under Proton the slowest frames got about 2.8 ms faster; average fps did not change measurably. <code>LD_TEX_WW=0</code> turns it off.</li>
-<li><span class="kind">Fixed</span><strong>Setup and launcher:</strong> when RPCS3 lists Killzone 2 as a decrypted .iso disc image, setup now reads that file, the same way it does when you pick the .iso yourself, instead of saying it is not a folder (reported by u/NoReplacement5381 on Reddit). An encrypted .iso is still refused. When no decrypted EBOOT.elf is found, the message now says so once instead of twice.</li>
-<li><span class="kind">Fixed</span><strong>Setup and launcher:</strong> a native Windows first-run build no longer rejects its freshly generated Lua unwind continuations when Python writes the lifted sources with CRLF line endings. The generation receipt now hashes the source bytes that were actually written; the focused test and all 38 release-tool Python tests pass on Windows 11 with Python 3.12.10. A patched v0.1.12 portable payload then completed all seven first-run steps in about 11 minutes, passed the final build check and started through the packaged launcher. No screenshot was taken, so the picture was not checked. Contributed by @Tzeentchnet (#69).</li>
-</ul>
-<p class="more"><a href="https://github.com/undecuple/project-pyrrhus/releases/tag/v0.1.13">Release page<span aria-hidden="true"> &gt;</span></a></p>
-</article>
 <p class="more"><a href="https://github.com/undecuple/project-pyrrhus/blob/main/CHANGELOG.md">The whole changelog<span aria-hidden="true"> &gt;</span></a></p>
 </section>
 <section id="progress" class="sec" aria-labelledby="h-progress">
@@ -239,6 +236,7 @@
 <section id="changelog" class="promo term">
 <h3>Changelog</h3>
 <ul class="clog">
+<li><time datetime="2026-12-10">12-10</time><span><b>0.1.16</b> **Setup, an EBOOT that is not the tested 1.29 build (issue #142):** the first-run SPU lift no longer stops at step 4/7...</span></li>
 <li><time datetime="2026-12-10">12-10</time><span><b>0.1.15</b> **Faster texture checks, opt-in and untested in play (PR #105 by @Simon3Sarkis, patch 6108):** with LD_GV_WW=1 the...</span></li>
 <li><time datetime="2026-12-10">12-10</time><span><b>0.1.15</b> **Setup: a check page before the build.** After you pick your files, the setup checks the disc dump, the 1.29 update...</span></li>
 <li><time datetime="2026-12-10">12-10</time><span><b>0.1.15</b> **Internal resolution in the menu (issue #55, patch 6117; off by default):** Options &gt; Display has a **Resolution...</span></li>
@@ -246,7 +244,6 @@
 <li><time datetime="2026-12-10">12-10</time><span><b>0.1.15</b> **Antialiasing, experimental and off by default (patches 2303, 6113, issue #120):** the switch LD_AA_DIAG2=1 draws the...</span></li>
 <li><time datetime="2026-12-10">12-10</time><span><b>0.1.15</b> **macOS post effects, experimental write-back for #88 (patches 6114, 6115, 6116; off by default, for testing):** with...</span></li>
 <li><time datetime="2026-12-10">12-10</time><span><b>0.1.15</b> **Setup, the update checks (two player reports):** Killzone 2&#x27;s 1.29 update is not cumulative: 1.28 must be installed...</span></li>
-<li><time datetime="2026-12-10">12-10</time><span><b>0.1.15</b> **Shadows (patch 2190, issue #115):** the pixel shaders that compare against a shadow map no longer fail to compile on...</span></li>
 </ul>
 <p class="small">Newest first; the full list: <a href="https://github.com/undecuple/project-pyrrhus/blob/main/CHANGELOG.md">CHANGELOG.md</a>.</p>
 </section>
@@ -266,9 +263,9 @@
 <h2 id="h-install">Install</h2>
 <p class="lede">The installer or the portable zip, built on your PC from your own copy.</p>
 <div class="dl">
-<p class="ver"><!-- version --><a href="https://github.com/undecuple/project-pyrrhus/releases/tag/v0.1.15">v0.1.15</a><!-- /version --> <span>early release</span></p>
+<p class="ver"><!-- version --><a href="https://github.com/undecuple/project-pyrrhus/releases/tag/v0.1.16">v0.1.16</a><!-- /version --> <span>early release</span></p>
 <p class="small">10 Dec 2026 · partly playable · Windows x64</p>
-<p class="btns"><!-- version --><a class="btn" href="https://github.com/undecuple/project-pyrrhus/releases/tag/v0.1.15">Download v0.1.15</a><!-- /version --><a class="btn alt" href="https://github.com/undecuple/project-pyrrhus/releases">All releases</a></p>
+<p class="btns"><!-- version --><a class="btn" href="https://github.com/undecuple/project-pyrrhus/releases/tag/v0.1.16">Download v0.1.16</a><!-- /version --><a class="btn alt" href="https://github.com/undecuple/project-pyrrhus/releases">All releases</a></p>
 <p>The release page has the installer (recommended) and the portable zip, each with a .sha256 file, and SHA256SUMS: check your download against them.</p>
 </div>
 <p>The installer and the portable zip check your own disc dump, the 1.29 update and the decrypted EBOOT, then translate and build the game's code on your machine with a bundled compiler, with one progress bar and a full install log. Nothing of the game is shipped or downloaded; a dump folder is read where it is, and the files of a decrypted .iso are copied once into the install folder. What each input must contain: <a href="https://github.com/undecuple/project-pyrrhus/blob/main/docs/GETTING-FILES.md">Getting your files ready</a>.</p>

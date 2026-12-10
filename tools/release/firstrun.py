@@ -1479,6 +1479,8 @@ class Runner:
                 failed = False
                 for k, argv in enumerate(cmds):
                     rc, out = self.run_cmd(i, argv)
+                    if step.name == "check":
+                        self.log_eboot_hash(out)
                     if rc != 0 and step.optional:
                         self.emit(f"step {step.name} did not finish (exit {rc}); optional, the port is built")
                         failed = True
@@ -1524,6 +1526,24 @@ class Runner:
                 last[0] = v
                 self.progress(i, v, 1000)
         return cb
+
+    def log_eboot_hash(self, out):
+        """GitHub #142: one log line with the SHA-256 of the EBOOT the build uses, whatever the check said (also on a
+        FAIL), so a player's log always shows which EBOOT it was: "EBOOT sha256 <hex> (<path>, <size> bytes; <verdict>)"."""
+        try:
+            j = json.loads("\n".join(ln for ln in out if not ln.startswith("ARCHIVE-HASH ")))
+        except ValueError:
+            return
+        e = (j.get("facts") or {}).get("eboot_elf") or {}
+        if not e:
+            return
+        m = e.get("match") or {}
+        verdict = (f"known build {m.get('app_ver', '?')} {m.get('title_id', '')}, by {m.get('by')}".rstrip() if m
+                   else "not a known build")
+        size = e.get("size")
+        self.emit(f"EBOOT sha256 {e.get('sha256') or 'not read'} ({e.get('path', '?')}, "
+                  f"{size:,} bytes; {verdict})" if isinstance(size, int) else
+                  f"EBOOT sha256 {e.get('sha256') or 'not read'} ({e.get('path', '?')}; {verdict})")
 
     def take_check(self, out):
         """Keep the check's facts (EBOOT size/hash) so a changed input invalidates the later markers."""

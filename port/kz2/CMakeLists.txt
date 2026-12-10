@@ -313,6 +313,7 @@ add_executable(${PROJECT_NAME}
     stubs.cpp
     hle_kz2.cpp         # Killzone 2: HLE for imports the runtime leaves unresolved
     kz2_ppu_overrides.cpp  # host bodies for port/kz2/ppu_overrides.txt
+    kz2_walk_state.cpp  # walker render-state setters + shadow (KZ2_WALK_STATE_FILTER)
     kz2_probe.cpp       # ppu_probe for a lift made with KZ2_PROBES (patch 6017)
     kz2_watch.cpp       # KZ2_WATCH guest region poll and write trap
     guest_fiber.c       # host coroutines for the PPU job-fiber scheduler (from Project Helghast port/spu)

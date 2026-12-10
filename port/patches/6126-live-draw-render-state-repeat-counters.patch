@@ -1,0 +1,240 @@
+KZ2 6126: LD_RS_COUNT=1, counters for repeated render state in the live-draw
+walker (walker lead 1, docs/in-progress/command-source-map.md section 6: the game re-sends a fixed 16-method
+render-state block per item through the setter 0x399E98, which has no unchanged-value filter, and the walker decodes
+the render state again at every draw). Counting only, no decision reads the counters; off by default (unset, empty or
+"0"); the default output is unchanged (one load and branch per method write in rsx_live_draw_method, one per draw and
+per decode_render_state call).
+Per method write, before rsx_dispatch_method stores it (the three dispatch sites of rsx_live_draw_method): all
+writes, STATE-class writes (rsx_dispatch klass) and those equal to the register's current value, and the same for the
+37 registers decode_render_state reads ("rs-in"). Per draw (sink_end_impl, after the empty-group return): the decode
+inputs (those 37 words, the surface format masked to the colour format, plus the four never-written fallback flags)
+compared word by word with the previous draw's ("same-rs"), and "no-change" = no rs-in register changed value (or
+was written for the first time) since the previous draw, the share a generation counter could skip. Per
+decode_render_state call: its QPC time, all and inside same-rs draws.
+One line per second:
+  [perf-rs] t=Ns writes W state S same s (p%) rs-in I same i (p%) | draws D same-rs d (p%) no-change c (p%) | decode
+  n Tms same-rs m tms
+plus "[perf-rs] on (LD_RS_COUNT, patch 6126): one line per second" once. Logic in libs/video/rsx_rs_count.h (new);
+host test tools/runtime/test_rs_count.sh (repeat detection, equal-input detection, no-change, decode attribution, the
+per-second line, the off path, and the wiring, including that the register list matches decode_render_state's reads).
+
+--- a6126/libs/video/rsx_live_draw.c	2026-12-09 14:24:45.201792681 -0600
++++ b6126/libs/video/rsx_live_draw.c	2026-12-09 14:30:16.864157460 -0600
+@@ -1957,8 +1957,74 @@
+     int logged_face_fallback;
+ } g_ld_caps;
+ 
++/* KZ2 patch 6126: LD_RS_COUNT=1, the repeated-render-state counters (rsx_rs_count.h), one
++ * "[perf-rs]" line per second. Off by default: one load and branch per method write, nothing per draw. */
++#include "rsx_rs_count.h"
++static int g_ld_rsc_on = -1;   /* -1 = LD_RS_COUNT not read yet (the first method write reads it) */
++static ld_rsc_t g_ld_rsc;
++static u8 g_ld_rsc_in[RSX_DSP_NUM_REGS];   /* 1 = a register decode_render_state reads */
++static double g_ld_rsc_ns_per_tick;
++/* The registers decode_render_state reads, in its order (keep in step; tools/runtime/test_rs_count.sh checks).
++ * 0x0208 = SURFACE_FORMAT (colour format, low 5 bits), 0x0220 = SURFACE_COLOR_TARGET (rsx_dsp_get_surface). */
++static const u32 k_ld_rsc_in[] = {
++    M_ALPHA_TEST_ENABLE, M_ALPHA_FUNC, M_ALPHA_REF, 0x0208u, 0x0220u, M_BLEND_ENABLE, M_BLEND_SFACTOR,
++    M_BLEND_DFACTOR, M_BLEND_EQUATION, M_DEPTH_TEST_ENABLE, M_DEPTH_WRITE, M_DEPTH_FUNC, M_CULL_FACE_ENABLE,
++    M_CULL_FACE, M_FRONT_FACE, M_COLOR_MASK, M_STENCIL_TEST_ENABLE, M_TWO_SIDED_STENCIL, M_STENCIL_FUNC,
++    M_STENCIL_FUNC_MASK, M_STENCIL_MASK, M_STENCIL_OP_FAIL, M_STENCIL_OP_ZFAIL, M_STENCIL_OP_ZPASS,
++    M_BACK_STENCIL_FUNC, M_BACK_STENCIL_OP_FAIL, M_BACK_STENCIL_OP_ZFAIL, M_BACK_STENCIL_OP_ZPASS,
++    M_BACK_STENCIL_FUNC_MASK, M_BACK_STENCIL_MASK, M_DEPTH_BOUNDS_ENABLE, M_POLY_OFFSET_FILL_ENABLE,
++    M_POLY_OFFSET_SCALE, M_POLY_OFFSET_BIAS, M_BLEND_ENABLE_MRT, M_COLOR_MASK_MRT, 0x1D78u,
++};
++#define LD_RSC_N_IN ((u32)(sizeof k_ld_rsc_in / sizeof k_ld_rsc_in[0]))
++
++static u64 ld_rsc_now_ns(void)
++{
++    LARGE_INTEGER c; QueryPerformanceCounter(&c);
++    return (u64)((double)c.QuadPart * g_ld_rsc_ns_per_tick);
++}
++
++static void ld_rsc_init(void)
++{
++    g_ld_rsc_on = ld_rsc_parse(getenv("LD_RS_COUNT"));   /* LD_RS_COUNT=1 only counts repeated render state ([perf-rs] once a second); default off. */
++    if (!g_ld_rsc_on) return;
++    for (u32 i = 0; i < LD_RSC_N_IN; i++) g_ld_rsc_in[(k_ld_rsc_in[i] & 0xFFFFCu) >> 2] = 1;
++    LARGE_INTEGER f; QueryPerformanceFrequency(&f);
++    g_ld_rsc_ns_per_tick = 1e9 / (double)f.QuadPart;
++    fprintf(stderr, "[perf-rs] on (LD_RS_COUNT, patch 6126): one line per second\n");
++}
++
++/* Before rsx_dispatch_method stores the word (the same index rule as rsx_dispatch_method). */
++static void ld_rsc_method(u32 method, u32 arg)
++{
++    if (g_ld_rsc_on < 0) ld_rsc_init();
++    if (!g_ld_rsc_on) return;
++    const u32 idx = (method & 0xFFFFCu) >> 2;
++    if (idx >= RSX_DSP_NUM_REGS) return;
++    ld_rsc_write(&g_ld_rsc, g.rsx.klass[idx] == RSX_DSP_CLASS_STATE, g_ld_rsc_in[idx], g.rsx.regs[idx], arg,
++                 g.rsx.seen[idx] == 0);
++}
++#define LD_RSC_METHOD(m, a) do { if (g_ld_rsc_on) ld_rsc_method((m), (a)); } while (0)
++
++/* At the start of a draw (sink_end_impl): the decode inputs, compared with the previous draw's. */
++static void ld_rsc_draw_note(void)
++{
++    u32 w[LD_RSC_MAX_IN]; u32 n = 0;
++    for (u32 i = 0; i < LD_RSC_N_IN; i++) {
++        u32 v = rsx_dsp_reg(&g.rsx, k_ld_rsc_in[i]);
++        if (k_ld_rsc_in[i] == 0x0208u) v &= 0x1Fu;   /* only the colour format is read */
++        w[n++] = v;
++    }
++    /* the never-written fallbacks decode_render_state takes */
++    w[n++] = (g.rsx.seen[M_BACK_STENCIL_FUNC_MASK >> 2] ? 1u : 0u) | (g.rsx.seen[M_BACK_STENCIL_MASK >> 2] ? 2u : 0u) |
++             (g.rsx.seen[M_COLOR_MASK_MRT >> 2] ? 4u : 0u) | (g.rsx.seen[0x1D78 >> 2] ? 8u : 0u);
++    ld_rsc_draw(&g_ld_rsc, w, n);
++    char line[512];
++    if (ld_rsc_tick(&g_ld_rsc, ld_rsc_now_ns(), line, sizeof line)) fputs(line, stderr);
++}
++
+ static void decode_render_state(render_state_t* rs)
+ {
++    const u64 rsc_t0 = (g_ld_rsc_on > 0) ? ld_rsc_now_ns() : 0;   /* KZ2 patch 6126 */
+     memset(rs, 0, sizeof(*rs));
+     rs->alpha_test_enable = rsx_dsp_reg(&g.rsx, M_ALPHA_TEST_ENABLE) & 1;
+     rs->alpha_func = rsx_dsp_reg(&g.rsx, M_ALPHA_FUNC);
+@@ -2052,6 +2118,7 @@
+       if (on < 0) { const char* e = getenv("LD_DEPTH_CLIP"); on = (e && e[0] == '0') ? 0 : 1;
+                     fprintf(stderr, "[depth-clip] %s (LD_DEPTH_CLIP)\n", on ? "on" : "off"); }
+       if (on && g.rsx.seen[0x1D78 >> 2]) rs->depth_clip = rsx_dsp_reg(&g.rsx, 0x1D78) & 1u; }
++    if (rsc_t0) ld_rsc_decode(&g_ld_rsc, ld_rsc_now_ns() - rsc_t0);   /* KZ2 patch 6126 */
+ }
+ 
+ /* GL stencil-op enums (the NV4097 payload) -> D3D12. Zero (never seeded by
+@@ -16322,6 +16389,7 @@
+     if (g_ld_movie_mode && !ld_movie_composite_ui_enabled()) return;
+     if (!dc.n_packets) { g_ld_stats.groups_empty++; return; }
+     g_ld_stats.groups_seen++;
++    if (g_ld_rsc_on > 0) ld_rsc_draw_note();   /* KZ2 patch 6126: before anything of the draw decodes */
+     if (ld_submit_chunk() && ++g_ld_unsubmitted > (u32)ld_submit_chunk())
+         ld_submit_nowait();   /* patch 2029: before this draw records anything */
+     LDW_T0(pre_t0);   /* patch 2045: draw split */
+@@ -19248,6 +19316,7 @@
+                         return;
+                     }
+                 }
++                LD_RSC_METHOD(method, arg);   /* KZ2 patch 6126 */
+                 rsx_dispatch_method(&g.rsx, method, arg);
+                 ReleaseSRWLockExclusive(&g_ld_access_lock);
+                 return;
+@@ -19255,8 +19324,10 @@
+             InterlockedIncrement(&g_ld_guest_active);
+             MemoryBarrier();
+             if (!g_ld_movie_mode && !g_ld_host_waiting) {
+-                if (g.ready)
++                if (g.ready) {
++                    LD_RSC_METHOD(method, arg);   /* KZ2 patch 6126 */
+                     rsx_dispatch_method(&g.rsx, method, arg);
++                }
+                 InterlockedDecrement(&g_ld_guest_active);
+                 return;
+             }
+@@ -19270,6 +19341,7 @@
+             g_ld_movie_track_rsx = getenv("RSX_MOVIE_TRACK") ? 1 : 0;
+         if (!g_ld_movie_track_rsx) return;
+     }
++    LD_RSC_METHOD(method, arg);   /* KZ2 patch 6126 */
+     rsx_dispatch_method(&g.rsx, method, arg);
+ }
+ 
+--- /dev/null
++++ b6126/libs/video/rsx_rs_count.h	1969-12-31 18:00:00.000000000 -0600
+@@ -0,0 +1,96 @@
++/* KZ2 patch 6126: LD_RS_COUNT, the repeated-render-state counters, the pure part.
++ *
++ * Walker lead 1 (docs/in-progress/command-source-map.md section 6): the game re-sends a fixed 16-method render-state
++ * block per item through the setter 0x399E98 (@0x00399e98), which has no unchanged-value filter, and the live draw
++ * decodes the render state again at every draw (decode_render_state). These counters say how much of that is repeat:
++ *   - method writes, the STATE-class ones (rsx_dispatch klass) and those that store the value the register already
++ *     holds; the same for the registers decode_render_state reads ("rs-in");
++ *   - draws whose decode inputs (the raw words decode_render_state reads, in a fixed order) equal the previous
++ *     draw's ("same-rs", an exact word compare, no hash collisions), and draws with no rs-in register changed since
++ *     the previous draw ("no-change": what a generation counter bumped by a changing rs-in write would skip);
++ *   - decode_render_state calls and their time, all and inside same-rs draws.
++ * One line per second: "[perf-rs] ...". Walker-only (one thread), no atomics. Counting only: no decision reads it.
++ * Host test: tools/runtime/test_rs_count.sh. */
++#pragma once
++#include <stdint.h>
++#include <stdio.h>
++#include <string.h>
++
++#define LD_RSC_MAX_IN 64u   /* decode-input words kept per draw */
++
++typedef struct {
++    uint64_t writes, state_w, state_same, in_w, in_same;
++    uint64_t draws, draws_same, draws_clean;
++    uint64_t dec_n, dec_ns, dec_same_n, dec_same_ns;
++    uint32_t prev[LD_RSC_MAX_IN];
++    uint32_t prev_n;
++    int have_prev;
++    int dirty;      /* an rs-in register changed value (or was written for the first time) since the last draw */
++    int cur_same;   /* the current draw's decode inputs equal the previous draw's */
++    int started;
++    uint64_t t0_ns, last_ns;
++} ld_rsc_t;
++
++/* LD_RS_COUNT: unset, empty or "0" = off; anything else = on. */
++static inline int ld_rsc_parse(const char* e) { return e && e[0] && strcmp(e, "0") != 0; }
++
++/* One method write, before the register file stores it. old = the register's value, first = never written before. */
++static inline void ld_rsc_write(ld_rsc_t* s, int is_state, int is_input, uint32_t old, uint32_t val, int first)
++{
++    s->writes++;
++    if (is_state) { s->state_w++; if (old == val) s->state_same++; }
++    if (is_input) {
++        s->in_w++;
++        if (old == val) s->in_same++;
++        if (old != val || first) s->dirty = 1;
++    }
++}
++
++/* One draw: w[0..n) = its decode inputs. Returns 1 when they equal the previous draw's. */
++static inline int ld_rsc_draw(ld_rsc_t* s, const uint32_t* w, uint32_t n)
++{
++    if (n > LD_RSC_MAX_IN) n = LD_RSC_MAX_IN;
++    s->draws++;
++    const int same = s->have_prev && n == s->prev_n && !memcmp(w, s->prev, (size_t)n * 4u);
++    if (same) s->draws_same++;
++    if (s->have_prev && !s->dirty) s->draws_clean++;
++    if (!same) { memcpy(s->prev, w, (size_t)n * 4u); s->prev_n = n; }
++    s->have_prev = 1;
++    s->dirty = 0;
++    s->cur_same = same;
++    return same;
++}
++
++/* One decode_render_state call that took ns nanoseconds (attributed to the current draw). */
++static inline void ld_rsc_decode(ld_rsc_t* s, uint64_t ns)
++{
++    s->dec_n++; s->dec_ns += ns;
++    if (s->cur_same) { s->dec_same_n++; s->dec_same_ns += ns; }
++}
++
++static inline double ld_rsc_pct(uint64_t a, uint64_t b) { return b ? 100.0 * (double)a / (double)b : 0.0; }
++
++/* Call with the current time; when a second has passed since the last line, formats it into buf, resets the
++ * per-second counts (not the previous draw's inputs) and returns 1. The first call only starts the clock. */
++static inline int ld_rsc_tick(ld_rsc_t* s, uint64_t now_ns, char* buf, size_t cap)
++{
++    if (!s->started) { s->started = 1; s->t0_ns = s->last_ns = now_ns; return 0; }
++    if (now_ns - s->last_ns < 1000000000ull) return 0;
++    snprintf(buf, cap,
++             "[perf-rs] t=%.0fs writes %llu state %llu same %llu (%.1f%%) rs-in %llu same %llu (%.1f%%)"
++             " | draws %llu same-rs %llu (%.1f%%) no-change %llu (%.1f%%)"
++             " | decode %llu %.3fms same-rs %llu %.3fms\n",
++             (double)(now_ns - s->t0_ns) / 1e9,
++             (unsigned long long)s->writes, (unsigned long long)s->state_w, (unsigned long long)s->state_same,
++             ld_rsc_pct(s->state_same, s->state_w),
++             (unsigned long long)s->in_w, (unsigned long long)s->in_same, ld_rsc_pct(s->in_same, s->in_w),
++             (unsigned long long)s->draws, (unsigned long long)s->draws_same, ld_rsc_pct(s->draws_same, s->draws),
++             (unsigned long long)s->draws_clean, ld_rsc_pct(s->draws_clean, s->draws),
++             (unsigned long long)s->dec_n, (double)s->dec_ns / 1e6,
++             (unsigned long long)s->dec_same_n, (double)s->dec_same_ns / 1e6);
++    s->writes = s->state_w = s->state_same = s->in_w = s->in_same = 0;
++    s->draws = s->draws_same = s->draws_clean = 0;
++    s->dec_n = s->dec_ns = s->dec_same_n = s->dec_same_ns = 0;
++    s->last_ns = now_ns;
++    return 1;
++}

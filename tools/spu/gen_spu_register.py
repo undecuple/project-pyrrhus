@@ -258,6 +258,10 @@ def main():
           " * functions). NULL = run the lifted body; port/kz2/spu/kz2_native_jobs.c fills the slots of the jobs whose",
           " * KZ2_NATIVE_JOB_<NAME> flag is set. */",
           "int (*g_kz2_native_gate[128])(spu_context*);   /* KZ2_NATIVE_SLOTS (port/kz2/spu/kz2_native_jobs.h) */",
+          "/* Issue #142: the gate slots of images whose bytes are not the KZ2 1.29 ones their native code was made for",
+          " * (lift_spu.py left those images' gate lines out and printed why): kz2_native_jobs.c installs nothing there. */",
+          "const unsigned char g_kz2_native_gate_off[128] = { %s };" % (", ".join(
+              f"[{s}] = 1" for s in sorted({s for r in R for s in r.get("gates_off_slots", []) if 0 <= s < 128})) or "0"),
           "", "unsigned kz2_spu_image_count = %du;" % sum(m["kind"] != "elfseg" for m in images), "",
           "void kz2_spu_register_all(void)", "{",
           "    static int done;", "    if (done) return;", "    done = 1;"]

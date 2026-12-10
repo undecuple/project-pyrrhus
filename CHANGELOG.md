@@ -4,6 +4,14 @@ All notable changes for players, newest first, in the style of [Keep a Changelog
 port is early and experimental (partly playable): see [RELEASE-CRITERIA.md](docs/RELEASE-CRITERIA.md). Versions follow
 `vMAJOR.MINOR.PATCH`; up to `v0.1.13` every release was a GitHub pre-release, from `v0.1.14` they are full releases.
 
+## [0.1.16] - 2026-12-10 (release)
+
+### Fixed
+- **Setup, an EBOOT that is not the tested 1.29 build (issue #142):** the first-run SPU lift no longer stops at step 4/7 when a job image in the EBOOT differs from the 1.29 one the native SPU code was made for: that job runs its translated code (correct, a little slower), and the lift prints one "native gates off for ..." line naming it. An EBOOT that differs only in padding or in its PPU code keeps all its native code. The setup now compares your decrypted EBOOT with the known 1.29 build and, when it matches neither by SHA-256 nor by its program segments, warns instead of failing: "Your EBOOT.elf is not the 1.29 build this version was tested with (sha256 ...); the game will be built; any SPU job whose code differs from the tested build uses its slower translated code (the first-run log names them)." The first-run log now shows the EBOOT's SHA-256 in every case.
+
+### Changed
+- **Sound (issue #119): stereo mix on by default, not yet tried in the game.** `stereo = auto` under `[audio]` in `gameplay.ini` now means stereo: the game is told the output is stereo and makes its own stereo mix instead of a 5.1 mix folded down to two channels. `stereo = 0` (or `KZ2_AUDIO_STEREO=0` for one run) keeps the folded 5.1 mix of v0.1.15 and earlier.
+
 ## [0.1.15] - 2026-12-10 (release)
 
 ### Added

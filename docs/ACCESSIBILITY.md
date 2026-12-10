@@ -16,9 +16,10 @@ early, experimental releases; the installer and Start menu entries below belong 
   (`gameplay.ini`, `[mouse]`); not yet tried by hand. In development builds after v0.1.14, the mouse wheel can be bound like a key: `WheelUp` and
   `WheelDown` in `keybinds.ini` (for example `triangle = Q, WheelDown` for next weapon), or scroll on the Keyboard
   page while it waits for a key; each notch is one press. Not yet tried in the game.
-- **Stereo sound.** Development builds after v0.1.14 offer an optional stereo mix. On headphones or stereo speakers, `stereo = 1` under `[audio]` in `gameplay.ini` (or
-  `KZ2_AUDIO_STEREO=1`) has the game make its own stereo mix instead of a 5.1 mix folded down to two channels, which
-  keeps the rear reverb out of the dialogue. Off by default; not yet tried in the game by us.
+- **Stereo sound.** v0.1.15 added a stereo mix: the game is told the output is stereo and makes its own stereo mix
+  instead of a 5.1 mix folded down to two channels, which keeps the rear reverb out of the dialogue. In development
+  builds after v0.1.15 it is on by default; `stereo = 0` under `[audio]` in `gameplay.ini` (or `KZ2_AUDIO_STEREO=0`)
+  brings back the folded 5.1 mix. Not yet tried in the game by us.
 - **Crouch, cover and aim assist.** The port can make crouch and take cover toggles (tap to start, tap again to stop)
   instead of hold, and can switch the aim assist off. All three are off or original by default; set them in
   `gameplay.ini` next to `keybinds.ini` (`crouch_toggle = 1`, `cover_toggle = 1`, `aim_assist = off`; see BUILDING.md for

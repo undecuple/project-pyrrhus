@@ -27,8 +27,13 @@ whose code end cannot be found, is left out with a warning (its spu_recomp.c ren
 port build skips it); the other images are not affected.
 
 Output: <out>/lift/<name>/spu_recomp.{c,h} + lift.log, <out>/spu_lift.json, <out>/eboot_ver.
+
+Native gates (re/spu/native_gates.tsv) go only into an image whose bytes hash to its `#image-sha256` line there (issue
+#142): another image (an EBOOT that differs from 1.29 there) gets none of its gates or continue seeds, runs its
+translated code and prints one "native gates off for ..." line; exit status unchanged. On a matching image a missing
+gate or continue function is still an error.
 """
-import argparse, json, os, struct, sys, io, contextlib, traceback
+import argparse, hashlib, json, os, struct, sys, io, contextlib, traceback
 from concurrent.futures import ProcessPoolExecutor
 
 ROOT = os.path.abspath(os.path.join(os.path.dirname(__file__), "..", ".."))
@@ -293,10 +298,57 @@ def gate_table():
     """Issue #117 (KZ3 #65): the native gate table's path; a missing table stops the lift. Both readers below used to
     skip it silently, so the 0.1.13 installer (which did not ship it) lifted every image with no gate and no native SPU
     kernel ran."""
-    tsv = os.path.join(ROOT, "re", "spu", "native_gates.tsv")
+    # KZ2_NATIVE_GATES_TSV replaces the table for tests only (tools/spu/test_gate_image_hash.py)
+    tsv = os.environ.get("KZ2_NATIVE_GATES_TSV") or os.path.join(ROOT, "re", "spu", "native_gates.tsv")
     if not os.path.isfile(tsv):
         raise SystemExit(f"native gate table missing: {tsv}")
     return tsv
+
+
+def image_sha256(b):
+    """SHA-256 (hex) of the bytes an image is lifted from (a job module's carved local-store image, an ELF, the PM)."""
+    return hashlib.sha256(b).hexdigest()
+
+
+def gate_images():
+    """Issue #142: the image each native gate was made for. re/spu/native_gates.tsv carries one comment line per image
+    with gate rows, `#image-sha256<TAB><image><TAB><sha256 of its carved bytes>`; every other reader of the table skips
+    `#` lines. -> ({image: sha256}, {image: job name of its first gate row})."""
+    want, jobs = {}, {}
+    for line in open(gate_table()):
+        f = line.rstrip("\n").split("\t")
+        if f[0] == "#image-sha256" and len(f) >= 3:
+            want[f[1].strip()] = f[2].strip().lower()
+        elif not line.startswith("#") and len(f) >= 4 and line.strip():
+            jobs.setdefault(f[0], f[3])
+    return want, jobs
+
+
+def gate_decision(name, raw, want, jobs):
+    """Issue #142: may this image take its native gates? -> (on, line). An image with gate rows takes them only when
+    its bytes are the ones the native code was made for (KZ2 1.29, the sha256 recorded per image); otherwise none of
+    its gates and none of its "continue at" seeds are used and the image runs its translated code (correct, slower).
+    `line` is the one line printed for a skipped image (None otherwise). Never an error: an EBOOT that differs from
+    the 1.29 one (another dump, a patched file) still builds. An image without gate rows: (True, None), nothing to do."""
+    if name not in jobs:
+        return True, None
+    have = image_sha256(raw)
+    exp = want.get(name)
+    if exp == have:
+        return True, None
+    why = f"expected sha256 {exp[:16]}" if exp else "no recorded sha256 (re/spu/native_gates.tsv)"
+    return False, (f"native gates off for {name} ({jobs[name]}): {why}, found {have[:16]}; this image differs from the "
+                   f"KZ2 1.29 image its native code was made for, so it runs its translated SPU code (correct, slower)")
+
+
+def gate_slots(name):
+    """The gate slots (column 3) of this image's rows in the gate table."""
+    out = []
+    for line in open(gate_table()):
+        f = line.rstrip("\n").split("\t")
+        if not line.startswith("#") and len(f) >= 3 and f[0] == name:
+            out.append(int(f[2]))
+    return sorted(set(out))
 
 
 def gate_cont_seeds(name):
@@ -311,6 +363,14 @@ def gate_cont_seeds(name):
             continue
         out.append(int(f[6].strip(), 16))
     return out
+
+
+def lifted(src, name, addr):
+    """True when spu_recomp.c defines `addr` as a lifted function: its head AND its row in the function table. A
+    cross-function dispatch stub has the same head but no table row (it only hands the pc to spu_indirect_branch),
+    so a gate put in one would never run its native code."""
+    fn = f"{name}_spu_func_{addr:08X}"
+    return f"SPU_ABI void {fn}(spu_context* ctx) {{\n" in src and f"{{ 0x{addr:08X}u, {fn}, " in src
 
 
 def native_gates(sub, name):
@@ -339,14 +399,14 @@ def native_gates(sub, name):
     n = 0
     for addr, slot, job, cont in rows:
         head = f"SPU_ABI void {name}_spu_func_{addr:08X}(spu_context* ctx) {{\n"
-        if head not in t:
+        if not lifted(t, name, addr):
             raise SystemExit(f"native gate: no lifted function {name} 0x{addr:X}")
         then = "SPU_RET(ctx);"
         if cont == -1:   # a computed continuation, the native code leaves ctx->pc at the target
             then = "SPU_IB_HOP(ctx, ctx->pc);"
         elif cont:
             fn = f"{name}_spu_func_{cont:08X}"
-            if f"SPU_ABI void {fn}(spu_context* ctx) {{\n" not in t:
+            if not lifted(t, name, cont):
                 raise SystemExit(f"native gate: continue address 0x{cont:X} of {name} 0x{addr:X} is no lifted function")
             then = f"SPU_HOP(ctx, 0x{cont:X}, {fn});"
         gate = (f"    if (__builtin_expect(g_kz2_native_gate[{slot}] != 0, 0) && g_kz2_native_gate[{slot}](ctx)) "
@@ -424,7 +484,9 @@ def lift_one(job):
         src = os.path.join(sub, "spu_recomp.c")
         if os.path.exists(src):
             os.replace(src, src + ".failed")
-    if ok:
+    if ok and meta.get("gates_off"):
+        buf.write(f"native gates: none ({meta['gates_off']})\n")   # issue #142: not the 1.29 image
+    elif ok:
         gates = native_gates(sub, name)
         if gates:
             buf.write(f"native gates: {gates}\n")
@@ -477,6 +539,16 @@ def main():
             cov.setdefault(f[0], []).append(int(f[1], 16))
     kinds = set(a.kinds.split(","))
     d, rows = census()
+    want, gjobs = gate_images()   # issue #142: each image's gates only on the bytes they were made for
+
+    def gates_for(name, b, meta):
+        """Record the image's sha256 and, when it is not the image its gates were made for, switch them off."""
+        on, line = gate_decision(name, b, want, gjobs)
+        meta["sha256"] = image_sha256(b)
+        if not on:
+            meta["gates_off"] = line
+            meta["gates_off_slots"] = gate_slots(name)
+        return on
     AUDIO_ELFS = audio_elfs(rows)
     dropped = {}
     jobs = []
@@ -494,6 +566,7 @@ def main():
         if ce:
             extra += ["--code-end", hex(ce)]
         meta = dict(file_offset=off, size=len(elf), code_end=ce, wraps_jobmod=off in AUDIO_ELFS)
+        gates_for(f"elf_{off:08x}", elf, meta)
         # The extra segments call back into the main one (elf_00f89300 .text_init 0x3C264 `brsl` -> 0x154A8, a
         # function nothing in the main segment calls directly): seed those entries too.
         segs = exec_segments(elf)
@@ -535,9 +608,10 @@ def main():
         jend = jce or base + len(raw)
         seeds += table_targets([(raw, base)], (raw, base), jend) + ila_targets((raw, base), jend)
         seeds += keep_seeds(name, cov.get(name, []), base, base + len(raw), jce, dropped)
-        seeds += gate_cont_seeds(name)
-        seeds = sorted({s for s in seeds if base <= s < base + len(raw)})
         meta = dict(meta, size=len(raw), base=base)
+        if gates_for(name, raw, meta):
+            seeds += gate_cont_seeds(name)   # issue #142: an image whose gates are off gets none of their seeds either
+        seeds = sorted({s for s in seeds if base <= s < base + len(raw)})
         extra = ["--extra-funcs", ",".join(hex(s) for s in seeds)]
         # A module that is also the payload of an audio ELF gets that ELF's .rodata boundary (same LS addresses).
         wrapper = [e for e in AUDIO_ELFS if 0 < meta["file_offset"] - e < 0x200]
@@ -569,12 +643,16 @@ def main():
         p = os.path.join(tmp, name + ".elf")
         open(p, "wb").write(wrap(raw, base=PM_BASE, entry=PM_BASE))
         meta = dict(file_offset=int(name[3:], 16), size=len(raw), base=PM_BASE, entry_off=0)
+        gates_for(name, raw, meta)
         jobs.append((name, "pm", p, ["--extra-funcs", ",".join(hex(x) for x in seeds)], meta, pt, out))
     jobs = [j for j in jobs if j[1].replace("elfseg", "elf") in kinds]
     if a.only:
         keep = set(a.only.split(","))
         jobs = [j for j in jobs if j[0] in keep]
 
+    for j in jobs:   # issue #142: one line per image whose native gates are off (never an error)
+        if j[4].get("gates_off"):
+            print(j[4]["gates_off"])
     with ProcessPoolExecutor(max_workers=a.j) as ex:
         results = list(ex.map(lift_one, jobs))
         # Plugins whose lift decoded data as code: lift again with --code-end there (seeds past it dropped).

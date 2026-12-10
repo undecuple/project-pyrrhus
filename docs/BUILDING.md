@@ -6,7 +6,7 @@ downloaded.
 
 There are two ways to get a build:
 
-- **The installer or portable zip (Windows), early experimental release <!-- version -->[v0.1.15](https://github.com/undecuple/project-pyrrhus/releases/tag/v0.1.15)<!-- /version -->.**
+- **The installer or portable zip (Windows), early experimental release <!-- version -->[v0.1.16](https://github.com/undecuple/project-pyrrhus/releases/tag/v0.1.16)<!-- /version -->.**
   It checks your disc dump and the 1.29 update, then lifts and compiles the game's code on your machine with a bundled
   compiler, behind one progress bar, with a full log. Download it from the
   [releases page](https://github.com/undecuple/project-pyrrhus/releases). The scripts and the installer definition are in this repository (`installer/`,
@@ -159,13 +159,13 @@ override supported settings for one run.
 | `KZ2_VALVE_KEY_RATCHET` | `1` (opt-in, not yet tried in the game): at a valve the tilt keys work like a ratchet (the first key held turns, rolling to the other key lets go of the grab). Default off: both keys hold the grab, as before. |
 | `KZ2_SKIP_INTRO` | `0` shows the opening movie page, `1` starts at the main menu. Unset: Options > Display's saved **Skip intro (next start)** choice decides; the default is off. |
 | `KZ2_MOUSE_MOUNTED` | In development builds after v0.1.14, `0` turns mouse look off on mounted guns and the EXO's camera (on by default while mouse look is on). |
-| `KZ2_AUDIO_STEREO` | In development builds after v0.1.14, `1`: the game is told the sound output is stereo and makes its own stereo mix (headphones, stereo speakers). `0`: it is told 5.1 and the port folds its 5.1 mix down to stereo, as up to 0.1.14. Unset: `gameplay.ini` `[audio] stereo` decides; its default `auto` is `0` in this version. |
+| `KZ2_AUDIO_STEREO` | In development builds after v0.1.14, `1`: the game is told the sound output is stereo and makes its own stereo mix (headphones, stereo speakers). `0`: it is told 5.1 and the port folds its 5.1 mix down to stereo, as up to 0.1.14. Unset: `gameplay.ini` `[audio] stereo` decides; its default `auto` is `1` in development builds after v0.1.15 (`0` up to v0.1.15). |
 | `KZ2_LUA_UNWIND` | `0` restores the previous guest jump behavior for diagnosis. Leave unset for corrected protected Lua error handling. |
 
 The same three gameplay choices can be kept in `gameplay.ini` next to `keybinds.ini` (the installer and the launcher create it with the defaults when it is missing and never overwrite it; the game only reads it):
 `[gameplay]` then `aim_assist = auto|on|off`, `crouch_toggle = 0|1`, `cover_toggle = 0|1`. The variables win for one run.
 Development builds after v0.1.14 also read the sound output choice from that file: `[audio]` then `stereo = auto|0|1` (as `KZ2_AUDIO_STEREO`; `auto` follows this
-version's default, which is `0`).
+version's default, which is `1` in development builds after v0.1.15 and was `0` up to v0.1.15).
 
 The installer and the portable zip set these for you. They keep their choices in `kz2-install.ini` in the install
 folder: `[install] portable` (1 keeps saves and settings in that folder), `[online] check_updates` (0 by default, downloads require approval) and `[controls] layout` (`original` or `modern`), `[controls] prompts` (as `KZ2_PROMPTS`, `auto` by default) and

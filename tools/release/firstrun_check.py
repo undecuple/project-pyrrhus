@@ -809,6 +809,13 @@ EBOOT_STATUSES = {"tested": "OK", "untested": "WARN", "unsupported": "FAIL"}
 OLD_STATUS = {"known-good": "tested"}                         # the earlier "builds" list's only status
 DISC_EBOOT_VER = "1.01"                                       # the disc's own decrypted EBOOT (EBOOT_ELF_SIZES)
 PT_LOAD = 1
+# GitHub #142 (2026-12-10): an EBOOT.elf that matches no known build by SHA-256 or by its segments may hold other SPU
+# job images. The native SPU gates are checked per job image (0.1.16): a job whose image differs
+# keeps its translated code and the lift logs "native gates off for job_..."; an EBOOT that differs only in padding or
+# PPU code keeps all its native code. Said in every H1 WARN for an unmatched EBOOT; {sha} = its SHA-256.
+NATIVE_OFF_TEXT = ("Your EBOOT.elf is not the {ver} build this version was tested with (sha256 {sha}); the game will be "
+                   "built; any SPU job whose code differs from the tested build uses its slower translated code (the "
+                   "first-run log names them).")
 UNKNOWN_EBOOT_TEXT = ("Your EBOOT is the {ver} size but its contents differ from a clean copy. It may be patched or "
                       "damaged. Make it again from your own {ver} update's EBOOT.BIN, without patches, and pick the "
                       "new file.")
@@ -960,6 +967,12 @@ def check_eboot_elf(r, elf, target="1.29", update=None, hashes_file=None):
         return
     h, size = head(elf, 64), os.path.getsize(elf)
     r.facts["eboot_elf"] = {"path": elf, "size": size}
+    got, hash_err = "", ""
+    try:   # GitHub #142: the first-run log shows the hash of the EBOOT the build uses in every case (firstrun.py)
+        got = file_sha256(elf)
+        r.facts["eboot_elf"]["sha256"] = got
+    except OSError as e:
+        hash_err = f"could not read the file to hash it: {e}"
     if h[:4] == SELF_MAGIC:
         r.fail("E1", ENCRYPTED_EBOOT_TEXT + f" This release needs {need}.")
         return
@@ -972,12 +985,8 @@ def check_eboot_elf(r, elf, target="1.29", update=None, hashes_file=None):
         rows = load_eboot_entries(hashes_file)
     except (OSError, ValueError) as e:
         table_err = str(e)
-    got = seg = ""
-    try:
-        got = file_sha256(elf)
-        info["sha256"] = got
-    except OSError as e:
-        table_err = table_err or f"could not read the file to hash it: {e}"
+    seg = ""
+    table_err = table_err or hash_err
     try:
         seg = segment_sha256(elf) if got else ""
     except (OSError, ValueError) as e:
@@ -1018,16 +1027,17 @@ def check_eboot_elf(r, elf, target="1.29", update=None, hashes_file=None):
         elif EBOOT_STATUSES[status] == "WARN":
             r.warn("H1", f"This EBOOT is {what}: untested on this port.")
         else:
-            r.ok("H1", f"EBOOT matches the known build {what}, {by}")
+            r.ok("H1", f"EBOOT matches the known build {what}, {by} (sha256 {got})")
         return
     refs = [x for x in rows if x["version"] == target and x["sha256"]]
     if not refs:
         r.warn("H1", f"expected SHA-256 of the {target} EBOOT is unknown yet (empty in {os.path.basename(hashes_file)}); "
                      f"this one is {got} ({size:,} bytes), not checked")
     elif any(x["size"] == size for x in refs):
-        r.warn("H1", UNKNOWN_EBOOT_TEXT.format(ver=target))
+        r.warn("H1", NATIVE_OFF_TEXT.format(ver=target, sha=got) + " " + UNKNOWN_EBOOT_TEXT.format(ver=target))
     else:
-        r.warn("H1", f"This EBOOT ({size:,} bytes) matches no known Killzone 2 build. This release needs {need}.")
+        r.warn("H1", NATIVE_OFF_TEXT.format(ver=target, sha=got) + f" This EBOOT ({size:,} bytes) matches no known "
+                     f"Killzone 2 build. This release needs {need}.")
 
 
 # ------------------------------------------------------------------------------ input reasons (Project Helghast PR #14)

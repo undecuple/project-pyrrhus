@@ -742,7 +742,7 @@ mouse_invert_y = 0
 
 [audio]
 ; stereo = auto | 0 | 1. 1: the game is told the output is stereo and makes its own stereo mix (headphones, stereo
-; speakers). 0: the game mixes 5.1 and the port folds it down to stereo. auto: this version's default (0).
+; speakers). 0: the game mixes 5.1 and the port folds it down to stereo. auto: this version's default (1).
 stereo = auto
 """
 

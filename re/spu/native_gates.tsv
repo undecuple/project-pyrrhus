@@ -92,3 +92,28 @@ job_00cef700	0xCA40	82	Physics.Raycast	KZ2_NATIVE_JOB_RAYCAST	the MOPP ray virtu
 job_00d90c00	0x50C0	83	Anim.Skinning	KZ2_NATIVE_JOB_SKIN2	the two-stream skinning loop (0x50C0-0x54BC, called @0x4C98; loop 0x5278): slot 80 without the byte vectors, 14-byte records, P, P - Q and the unit normal
 job_00d90c00	0x5B10	84	Anim.Skinning	KZ2_NATIVE_JOB_SKINUNPACK	the vertex-stream decompression (0x5B10-0x5BEC, called @0x4E44; loop 0x5B88): per 20-byte record fma(csflt(int16 x, y, z), r7, r8) and fm(csflt(int8 x, y, z), 1/127)
 job_00cd7180	0x6918	85	Particles.VertexJob	KZ2_NATIVE_JOB_VJNORM	the main loop's corner block (0x6918-0x6C1C, entered from 0x6614 once per particle quad): four corner (u, v, 0, 0) quadwords at r1 + 0xC0..0xF0, four corner directions normalised (frsqest, fi, a Newton step), blended towards the centre by word 2 of [r93 + 0x9E0] and normalised again into r1 + 0x80..0xB0, r23 = cgti([0x1B980], 0); every register the block writes written back	0x6C1C
+# Issue #142: the bytes each image's gates were made for, one line per image with gate rows: "#image-sha256", the image,
+# the SHA-256 of its carved bytes in the KZ2 1.29 EBOOT (tools/spu/lift_spu.py image_sha256: a job module's local-store
+# image, min(footprint, distance to the next image)). lift_spu.py applies an image's gates and continue seeds only when
+# its bytes hash to this; otherwise it prints one "native gates off" line and the image runs its translated code.
+# Every other reader skips "#" lines. A new gated image needs its line here (tools/spu/test_gate_image_hash.py checks).
+#image-sha256	job_00cd7180	c081dba285a3e1e12af2b4637e6980fe7e9900b99a89a901aeef810b7465167f
+#image-sha256	job_00cef700	2401c62228cc52c71daf75f6dd04e0379cd1fea4205233ebed55c9fb16863822
+#image-sha256	job_00d4c580	7d3ae7e9919d7db03235d33bd8f47493403781678eb328113c53739b086a645e
+#image-sha256	job_00d4df80	3feedab184ddc5f28713e1c0a57447dcccea075051c96d33893bb412eb425bbe
+#image-sha256	job_00d50280	4bfecc5a130d278aa1420606139bcd348af5f42796fed53302aa049b3346ed56
+#image-sha256	job_00d51f00	1ce80dedbb206164375d2cbef92fa7d5ce5467b5d1e2f8cb6eb00836618bc8fe
+#image-sha256	job_00d54100	712424c8f5570f1d23a6f8df505840e952aa62e4c16174faaa72dafa46f3b226
+#image-sha256	job_00d56000	6035379176525c85e46b7c315c2ec94440fb59643a59b083489ccc9bd4cf4f4e
+#image-sha256	job_00d57f00	ed81c574e7458a19bbf8d37b513135b5b50175ee67e30b1d2080734b3536608e
+#image-sha256	job_00d59d00	dcb87574f90124a72ae17e860c7caed22fb74981bd88dd4bf07c5e792ab79dc5
+#image-sha256	job_00d5ce80	1021c21ec627d3832608e4c6043f3554dc95afe9ed7454c3ab09a58d058336d8
+#image-sha256	job_00d5fc00	d9d63f08b0ae9dae2f8142ca7dbc12f0209df647dac05c403105e6c1679be0f0
+#image-sha256	job_00d62e80	4ffc8faf61b5e579adf978fba8f1ed151f50ec66c7a933388c6f3e8010315e86
+#image-sha256	job_00d65780	964932233f09cdf1514199e2906bde666e4a1f32b192cdb150cd640400a385fb
+#image-sha256	job_00d68f00	8594a60f6578557c7a5047b7a5d8c9982c2bdf6a0731136458da380080fe152b
+#image-sha256	job_00d6aa80	888996facbe31386dcbd4089e41bd0b6fd2b9936b1240e97df73bbc2a3df6186
+#image-sha256	job_00d6d100	48eca0865fee0c0fc009dae21d87178332971701cbb6b588b188c371908dbd87
+#image-sha256	job_00d6fe00	51a5a432e340fa8095a74fb20e7acf5e97858278e8235ffe55bd7ab7ace93b27
+#image-sha256	job_00d90c00	24559cbc5bf39f2874899b2eb119f7459710e29d1896e6df7bd58ebb089f6adc
+#image-sha256	job_00d95d80	6e8d81ed1d0611c57bf298e8ccc4945b3a9359677de422f7f6b57148fb2328d4

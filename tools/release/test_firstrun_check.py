@@ -796,7 +796,8 @@ def main():
         v, facts = verdict(e129, table(entry(sha256="ab" * 32)))
         check("segment fallback: the whole hash differs, the segments match: OK by its segments",
               v["E1"][0] == "OK" and v["H1"] == ("OK", "EBOOT matches the known build Killzone 2 1.29 (BCUS98116, US), "
-                                                        "by its segments"), v)
+                                                        f"by its segments (sha256 {fc.file_sha256(e129)})")
+              and "translated code" not in v["H1"][1], v)
         v, facts = verdict(pad, table(entry()))
         check("segment fallback: a padded copy (another size, another whole hash) is the 1.29 build",
               fc.file_sha256(pad) != sha and v["E1"][0] == "OK" and v["H1"][0] == "OK" and facts["version"] == "1.29"
@@ -828,14 +829,30 @@ def main():
             "FAIL", "This EBOOT is Killzone 2 1.01 (BCUS98116, US), the disc's own version. This release needs "
                     "Killzone 2 1.29 (BCUS98116, US).") and "H1" not in v, v)
         v, _ = verdict(e129, table(entry(sha256="ab" * 32, segment="cd" * 32)))
+        # GitHub #142: an unmatched EBOOT is a WARN (never a FAIL) naming its sha256 and the SPU jobs on translated code
         check("unknown or modified (the 1.29 size, no match): H1 WARN with the unknown-or-modified text", v["E1"][0] == "OK" and v["H1"] == (
-            "WARN", "Your EBOOT is the 1.29 size but its contents differ from a clean copy. It may be patched or "
+            "WARN", "Your EBOOT.elf is not the 1.29 build this version was tested with (sha256 "
+                    f"{fc.file_sha256(e129)}); the game will be built; any SPU job whose code differs from the "
+                    "tested build uses its slower translated code (the first-run log names them). Your EBOOT is the 1.29 size but its contents differ from a clean copy. It may be patched or "
                     "damaged. Make it again from your own 1.29 update's EBOOT.BIN, without patches, and pick the new "
                     "file."), v)
         v, _ = verdict(pad, table(entry(sha256="ab" * 32, segment="cd" * 32)))
         check("unknown size, no match: E1 WARN and H1 WARN naming the needed build", v["E1"][0] == "WARN"
-              and v["H1"] == ("WARN", f"This EBOOT ({16_455_144 + 8192:,} bytes) matches no known Killzone 2 build. "
-                                      "This release needs Killzone 2 1.29 (BCUS98116, US)."), v)
+              and v["H1"] == ("WARN", "Your EBOOT.elf is not the 1.29 build this version was tested with (sha256 "
+                                      f"{fc.file_sha256(pad)}); the game will be built; any SPU job whose code "
+                                      "differs from the tested build uses its slower translated code (the first-run log "
+                                      f"names them). This EBOOT ({16_455_144 + 8192:,} bytes) matches no known "
+                                      "Killzone 2 build. This release needs Killzone 2 1.29 (BCUS98116, US)."), v)
+        # negative control: the whole-file match names its sha256 and says nothing about translated code
+        v, _ = verdict(e129, table(entry()))
+        check("#142 control: a matching EBOOT is OK, with its sha256, no native-code warning", v["H1"][0] == "OK"
+              and f"(sha256 {fc.file_sha256(e129)})" in v["H1"][1] and "translated code" not in v["H1"][1], v)
+        # every case logs the hash: an encrypted SELF (E1 FAIL, no H1) still has facts sha256
+        enc142 = os.path.join(tmp, "seg", "self142.elf")
+        open(enc142, "wb").write(fc.SELF_MAGIC + b"\0" * 60)
+        v, f142 = verdict(enc142, table(entry()))
+        check("#142: an encrypted SELF still records its sha256 for the log", v.get("E1", ("",))[0] == "FAIL"
+              and f142.get("sha256") == fc.file_sha256(enc142), (v, f142))
         v, _ = verdict(e129, table(entry(sha256="", segment="")))
         check("no reference recorded (empty sha256): H1 WARN unknown yet", v["H1"][0] == "WARN"
               and "unknown yet" in v["H1"][1], v)
