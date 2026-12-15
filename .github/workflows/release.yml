@@ -265,7 +265,7 @@ jobs:
   # Tag pushes only, before the draft is created, so no release goes without it (a signature goes to Sigstore's
   # public log and stays there, which a dispatch dry run should not do). The subjects are the same SHA256SUMS lines
   # the publish job writes. The last step checks each file against what GitHub stored, with the workflow and the ref
-  # it must name. No checkout: the job runs no repository code. Not run yet (no tag since it was added).
+  # it must name. No checkout: the job runs no repository code. First run: the v0.1.16 tag.
   attest:
     needs: installer
     if: github.event_name == 'push' && github.ref_type == 'tag'
