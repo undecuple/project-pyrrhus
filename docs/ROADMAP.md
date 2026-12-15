@@ -20,7 +20,7 @@ or unfinished: [KNOWN_ISSUES.md](KNOWN_ISSUES.md).
 | 🔧 | **Audio and movies:** menu and in-game sound and music play; the intro movie plays (the other 27 are not tried yet); sound is mixed down to stereo |
 | 🔧 | **Motion-control sections** (valves, charges) without motion sensors: the right stick now drives the game's valve and charge code (`motion = auto|on|off`); host-tested, not yet played through in the game |
 | 📋 | **The whole campaign, start to finish:** only the first level has been played so far |
-| 🔧 | **Installer and portable zip** (Windows): check your own disc dump, the 1.29 update and the decrypted EBOOT, then build the port on your machine with a bundled compiler; nothing of the game is shipped or downloaded. Versioned releases, early and experimental (pre-releases up to v0.1.13, full releases after; current <!-- version -->[v0.1.16](https://github.com/undecuple/project-pyrrhus/releases/tag/v0.1.16)<!-- /version -->) |
+| 🔧 | **Installer and portable zip** (Windows): check your own disc dump, the 1.29 update and the decrypted EBOOT, then build the port on your machine with a bundled compiler; nothing of the game is shipped or downloaded. Versioned releases, early and experimental (pre-releases up to v0.1.13, full releases after; current <!-- version -->[v0.1.17](https://github.com/undecuple/project-pyrrhus/releases/tag/v0.1.17)<!-- /version -->) |
 | ✅ | **Install without the link** to your game files: done for 0.1.8 (the game folder is read in place; an update keeps the caches where they are) |
 
 ## 2. PC display and settings  🔧
@@ -39,7 +39,7 @@ or unfinished: [KNOWN_ISSUES.md](KNOWN_ISSUES.md).
 - 🔧 Gamepads through SDL3: a DualShock 4 was played by hand, with its motion sensor; Xbox and DualSense pads are in the code, not yet tried by hand
 - 🔧 Button prompts for PlayStation 3, PlayStation 4/5, Xbox or keyboard, and an Original or Modern pad layout
 - 🔧 A Keyboard page in the main menu that saves key choices (checked in scripted runs only)
-- 🔧 **Keyboard and mouse** play: mouse look was checked in scripted runs. Development builds after v0.1.14 add mouse look for mounted guns and the EXO, pending gameplay testing. Other vehicles may still need a pad
+- 🔧 **Keyboard and mouse** play: mouse look was checked in scripted runs. From v0.1.15 the game has mouse look for mounted guns and the EXO, pending gameplay testing. Other vehicles may still need a pad
 
 ## 4. Multiplayer  📋
 

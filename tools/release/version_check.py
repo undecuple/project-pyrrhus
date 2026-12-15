@@ -31,8 +31,9 @@ import urllib.error
 import urllib.parse
 import urllib.request
 
-# The releases list, not releases/latest: GitHub's "latest" never returns a pre-release, and every release is a
-# pre-release until v1.0.0. Newest first by creation date; the newest by version is picked here.
+# The releases list, not releases/latest: GitHub's "latest" never returns a pre-release, and every release up to
+# v0.1.13 was one (from v0.1.14 they are full releases). Newest first by creation date; the newest by version is
+# picked here.
 DEFAULT_URL = "https://api.github.com/repos/undecuple/project-pyrrhus/releases?per_page=30"
 USER_AGENT = "project-pyrrhus-version-check"
 LOOPBACK = {"127.0.0.1", "localhost", "::1"}

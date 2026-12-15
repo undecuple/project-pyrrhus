@@ -66,7 +66,8 @@ and the `patch_data_ps3` folder), so it appears to come with the 1.28 package.
    the folder `patch_data_ps3`.
 
 The packages are Sony's own, and the links below are Sony's own download addresses for them. Each file is named after
-its title id and version (`A0128` is 1.28, `A0129` is 1.29). The project ships and downloads none of them.
+its title id and version (`A0128` is 1.28, `A0129` is 1.29). The project ships none of them; the setup downloads them
+only when you ask it to ([Get the update from Sony](#get-the-update-from-sony)).
 
 | Region | Title id | 1. First: the 1.28 package | Size | 2. Then: the 1.29 package | Size |
 |---|---|---|---|---|---|
@@ -79,6 +80,29 @@ The European, Asian and Japanese rows follow the same install order: tested on t
 
 If you installed only 1.29: install the 1.28 package, then the 1.29 package again, into the same folder. Then run the
 setup again.
+
+### Get the update from Sony
+
+When the check finds no usable update (U0, U1 or U3), the setup can fetch the two packages for you. It does nothing until
+you say yes.
+
+1. **Start it.** In the setup, on the update page (Next with a folder that is not a usable update) or with **Get the
+   update from Sony...** on the check page. In the launcher's or the portable zip's first-run window, press `d` at
+   the question after the check.
+2. **Read the offer.** It names your disc's two packages with their sizes, Sony's two servers
+   (`a0.ww.np.dl.playstation.net` for the update list, `b0.ww.np.dl.playstation.net` for the packages) and the folder
+   they go to (`update-fetch` in the install folder). Answer yes to download, or no (the default).
+3. **Let your RPCS3 install them.** A second question asks before your RPCS3 is started. It installs 1.28, then 1.29,
+   without a window; close RPCS3 first. Without RPCS3 (the setup never installs it) the packages are only downloaded:
+   install them yourself, 1.28 first.
+4. **The check runs again.** The installed folder must pass the update checks (version 01.29, `EBOOT.BIN`,
+   `added_data_ps3.psarc`, `patch_data_ps3`). You still need the decrypted `EBOOT.elf` from that folder (E1).
+
+Each package is checked before it is used: its size and SHA-1 against Sony's list (read over HTTPS), its own SHA-1
+checksum at the end of the file, its title id, and the size in the table above. A package that fails is deleted. A
+download that stops goes on from where it stopped the next time. After the install the setup asks whether to delete
+the packages. What this sends is in [PRIVACY](PRIVACY.md). Not yet tried against Sony's servers, a real RPCS3 or on
+Windows.
 
 ## The three inputs
 

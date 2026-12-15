@@ -4,7 +4,7 @@ can run those routines (not grep their text) against a scratch folder on Linux. 
 
 What it runs: function/procedure declarations with value and var parameters, local var sections (a local const
 section is refused, as ISCC refuses it),
-begin/end, if/then/else, while/do, repeat/until, try/finally/end, Exit, Break, :=, calls, field reads (R.Name), S[I] on strings,
+begin/end, if/then/else, while/do, repeat/until, for V := A to B do (ascending), try/finally/end, Exit, Break, :=, calls, field reads (R.Name), S[I] on strings,
 string literals with '' and #13 codes, integers and $hex, not/and/or (boolean or bitwise on integers), = <> < > <= >=,
 + -. ISPP {#Name} expansions are replaced from the file's own #define lines first. Anything else raises PascalError,
 so a routine that outgrows the subset fails its test loudly instead of being half-run.
@@ -221,6 +221,17 @@ class Parser:
             c = self.expr()
             self.take("id", "do")
             return ("while", c, self.stmt())
+        if self.at("id", "for"):
+            self.take("id")
+            name = self.take("id")[1]
+            self.take("op", ":=")
+            lo = self.expr()
+            if self.at("id", "downto"):
+                raise PascalError("for ... downto is not in the subset")
+            self.take("id", "to")
+            hi = self.expr()
+            self.take("id", "do")
+            return ("for", name, lo, hi, self.stmt())
         if self.at("id", "repeat"):
             self.take("id")
             body = self.stmts(("until",))
@@ -410,6 +421,14 @@ class Program:
             try:
                 while self.eval(s[1], env):
                     self.run(s[2], env)
+            except _Break:
+                pass
+        elif k == "for":      # Pascal: the bounds are evaluated once; the variable takes each value in turn
+            lo, hi = self.eval(s[2], env), self.eval(s[3], env)
+            try:
+                for i in range(lo, hi + 1):
+                    env.set(s[1], i)
+                    self.run(s[4], env)
             except _Break:
                 pass
         elif k == "repeat":

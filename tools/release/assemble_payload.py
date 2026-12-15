@@ -8,7 +8,9 @@ KZ2 has neither yet). Standard library only, Python 3.8+.
     assemble_payload.py --dry-run [--repo DIR] [--toolchain CACHE] [--fonts DIR]
 
 What goes in (the allowlist, RULES below; nothing else is ever copied):
-  kz2-setup/      tools/release/{firstrun,firstrun_check,version_check,launch,support,install_ini,online_ini,online_dialog,lift_fixups,spu_step,rpcs3_locate,rpcs3_import}.py, eboot_sha256.json, psarc_sha256.json,
+  kz2-setup/      tools/release/{firstrun,firstrun_check,version_check,launch,support,install_ini,online_ini,online_dialog,lift_fixups,spu_step,rpcs3_locate,rpcs3_import}.py,
+                  {update_fetch,update_get}.py (get the update from Sony),
+                  eboot_sha256.json, psarc_sha256.json,
                   spu/{lift_spu,gen_spu_register,kz2ver}.py (the SPU lift), and
                   eboot_ver.txt (written here: the EBOOT version the tree is built for, firstrun.tree_eboot_ver of the
                   repository, read from tools/lift.sh's constants; lift.sh itself is a developer tool and not shipped)
@@ -108,6 +110,11 @@ RULES = [
     # "Use my RPCS3 install": rpcs3_locate.py is a shared module, vendored unchanged; rpcs3_import.py is our glue
     ("tools/release/rpcs3_locate.py", "kz2-setup/release/rpcs3_locate.py", "file", {}),
     ("tools/release/rpcs3_import.py", "kz2-setup/release/rpcs3_import.py", "file", {}),
+    # "Get the update from Sony" (release rounds 122-123): update_fetch.py is the shared module (Project Helghast),
+    # vendored unchanged and self-contained (its process rules, path rule and RESULT lines are inline); update_get.py
+    # is our glue (the offer, the table check, first-run's U1-U3 on the result)
+    ("tools/release/update_fetch.py", "kz2-setup/release/update_fetch.py", "file", {}),
+    ("tools/release/update_get.py", "kz2-setup/release/update_get.py", "file", {}),
     # the SPU lift (firstrun's spu-lift step): the same scripts as tools/spu/lift_spu.sh; the image tables are added
     # by add_census (without their raw-byte columns)
     ("tools/release/spu_step.py", "kz2-setup/release/spu_step.py", "file", {}),

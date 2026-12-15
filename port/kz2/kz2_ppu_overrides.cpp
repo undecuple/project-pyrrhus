@@ -2272,15 +2272,36 @@ void func_0015A7F0(ppu_context* ctx) { kz2_view_setter(ctx, func_0015A7F0__lifte
  * untouched. Sensitivity is the on-foot one (kz2_mouse_angles, not zoomed). Taking the counts also keeps the window
  * thread's "in play" state (pointer clip, counts kept) while on a gun. KZ2_MOUSE_MOUNTED=0 turns it off (default on
  * while mouse_look is on). Test input: KZ2_MOUSE_MOUNTED_SCRIPT="T:dx,dy[*N] ..." (pad_mouse.h's format; T = seconds
- * since the first gun or camera update), added to the counts. ASSUMPTION: the EXO's view is this follow camera and the
- * broadside gun is this mounted gun (the only two other callers of ApplyInputModifier, the RE notes); not yet run. */
-static void kz2_mouse_mounted(ppu_context* ctx, uint32_t yaw_off, uint32_t pitch_off, const char* what)
+ * since the first gun or camera update), added to the counts. ASSUMPTION: the broadside gun is this mounted gun.
+ * An earlier change (issue #124 again, 0.1.16 report: the EXO ignored the mouse, mounted guns and the tank did not): the
+ * an earlier change ASSUMPTION that the EXO's view is this follow camera was wrong. The EXO has a controller of its own,
+ * ExoSkeletonJoystickController (RTTI 0xEF8BF4, vtable 0xF969AC), which never calls ApplyInputModifier; see the EXO
+ * block below and the RE notes "An earlier change" (the test script's clock also starts at the first EXO update). */
+enum { KZ2_ML_GUN = 0, KZ2_ML_CAM = 1, KZ2_ML_EXO = 2 };
+static const char* const kz2_ml_name[3] = { "mounted gun", "follow camera", "EXO" };
+static kz2_mouse_share kz2_ml_share;   /* follow camera (slot 0) and EXO (slot 1): both read the whole stick */
+static int kz2_ml_log;               /* the mouse log switch: every update's line, else at most one a second */
+static int kz2_ml_line_due(double now)
 {
-    static int s_init, s_on, s_nev, s_log;
+    static double s_last;
+    if (!kz2_ml_log && now - s_last < 1.0) return 0;
+    s_last = now;
+    return 1;
+}
+static double kz2_ml_now(void)
+{
+    return std::chrono::duration<double>(std::chrono::steady_clock::now().time_since_epoch()).count();
+}
+/* The common part of the three look hooks: the switch, the first-update lines, the counts (and the test script).
+ * Returns 0 when nothing is to be added (mouse look off, the mounted switch off, no movement). */
+/* An earlier change test input for one reader (the EXO's script): its own events and clock (t0 < 0: not started). */
+typedef struct { PadMouseEv ev[PAD_MOUSE_SCRIPT_MAX]; int n, first, done, sx, sy; double t0; } kz2_ml_script;
+static int kz2_mouse_mounted_take(int kind, double now, int* pdx, int* pdy, kz2_ml_script* own = nullptr)
+{
+    static int s_init, s_on, s_nev;
     static PadMouseEv s_ev[PAD_MOUSE_SCRIPT_MAX];
-    static double s_t0, s_last_line;
-    static unsigned s_seen[2];
-    const double now = std::chrono::duration<double>(std::chrono::steady_clock::now().time_since_epoch()).count();
+    static double s_t0;
+    static unsigned s_seen[3];
     const kz2_gameplay_cfg* c = kz2_gameplay_get();
     if (!s_init) {
         s_init = 1;
@@ -2289,44 +2310,159 @@ static void kz2_mouse_mounted(ppu_context* ctx, uint32_t yaw_off, uint32_t pitch
         s_on = !(e && e[0] == '0');
         int bad = 0;
         s_nev = pad_mouse_script_parse(getenv("KZ2_MOUSE_MOUNTED_SCRIPT"), s_ev, PAD_MOUSE_SCRIPT_MAX, &bad);
-        s_log = kz2_mouse_env_on("KZ2_MOUSE_LOG");
-        fprintf(stderr, "[mouse] mounted look hook reached (%s): %s; script %d event(s), %d unreadable\n", what,
+        kz2_ml_log = kz2_mouse_env_on("KZ2_MOUSE_LOG");
+        fprintf(stderr, "[mouse] mounted look hook reached (%s): %s; script %d event(s), %d unreadable\n", kz2_ml_name[kind],
                 !c->mouse_look ? "mouse look off" : s_on ? "on" : "off (KZ2_MOUSE_MOUNTED=0)", s_nev, bad);
     }
-    const int k = yaw_off == 0x74u ? 0 : 1;
-    if (!s_seen[k]++) fprintf(stderr, "[mouse] mounted look: first %s update\n", what);
-    if (!c->mouse_look || !s_on) return;
+    if (!s_seen[kind]++) fprintf(stderr, "[mouse] mounted look: first %s update\n", kz2_ml_name[kind]);
+    if (!c->mouse_look || !s_on) return 0;
     int dx = 0, dy = 0;
-    int moved = pad_mouse_take(&dx, &dy);   /* also tells the window thread the game is in play */
+    pad_mouse_take(&dx, &dy);   /* also tells the window thread the game is in play */
     if (s_nev) {
         int sdx = 0, sdy = 0;
-        if (pad_mouse_script_due(s_ev, s_nev, now - s_t0, &sdx, &sdy)) { dx += sdx; dy += sdy; moved = dx || dy; }
+        if (pad_mouse_script_due(s_ev, s_nev, now - s_t0, &sdx, &sdy)) { dx += sdx; dy += sdy; }
     }
-    if (!moved) return;
+    if (own && own->n && !own->done) {
+        int sdx = 0, sdy = 0;
+        if (pad_mouse_script_due(own->ev, own->n, now - own->t0, &sdx, &sdy)) {
+            dx += sdx; dy += sdy; own->sx += sdx; own->sy += sdy;
+            if (!own->first++)
+                fprintf(stderr, "[mouse] %s script: first counts at t=%.3f\n", kz2_ml_name[kind], now - own->t0);
+        }
+        int left = 0;
+        for (int i = 0; i < own->n; i++) left += own->ev[i].left;
+        if (!left) {
+            own->done = 1;
+            fprintf(stderr, "[mouse] %s script: done at t=%.3f, sent %d,%d counts\n", kz2_ml_name[kind], now - own->t0,
+                    own->sx, own->sy);
+        }
+    }
+    if (kind != KZ2_ML_GUN)   /* one read of the device, every stick reader of this update gets it whole */
+        kz2_mouse_share_take(&kz2_ml_share, kind == KZ2_ML_CAM ? 0 : 1, now, 0.25, dx, dy, &dx, &dy);
+    if (!dx && !dy) return 0;
     kz2_look_note(&kz2_look, 0.0f, 0.0f, 0.25f, 1);
+    *pdx = dx; *pdy = dy;
+    return 1;
+}
+static void kz2_mouse_mounted(ppu_context* ctx, uint32_t yaw_off, uint32_t pitch_off, int kind)
+{
+    const double now = kz2_ml_now();
+    int dx = 0, dy = 0;
+    if (!kz2_mouse_mounted_take(kind, now, &dx, &dy)) return;
     const uint32_t C = (uint32_t)ctx->gpr[31];
     float dyaw, dpitch;
-    kz2_mouse_angles(c, dx, dy, 0, &dyaw, &dpitch);
+    kz2_mouse_angles(kz2_gameplay_get(), dx, dy, 0, &dyaw, &dpitch);
     const float y0 = kz2_gp_f32(C + yaw_off), p0 = kz2_gp_f32(C + pitch_off);
     float yaw = y0, pitch = p0;
     kz2_mouse_mount_add(&yaw, &pitch, dyaw, dpitch);
     uint32_t u;
     memcpy(&u, &yaw, 4); vm_write32(C + yaw_off, u);
     memcpy(&u, &pitch, 4); vm_write32(C + pitch_off, u);
-    if (s_log || now - s_last_line >= 1.0) {
-        s_last_line = now;
-        fprintf(stderr, "[mouse] %s C=0x%08X d=%d,%d yaw %.5f->%.5f pitch %.5f->%.5f\n", what, C, dx, dy, y0, yaw, p0, pitch);
-    }
+    if (kz2_ml_line_due(now))
+        fprintf(stderr, "[mouse] %s C=0x%08X d=%d,%d yaw %.5f->%.5f pitch %.5f->%.5f\n", kz2_ml_name[kind], C, dx, dy, y0,
+                yaw, p0, pitch);
 }
 [[maybe_unused]] static void kz2_right_stick(ppu_context* ctx, void (*lifted)(ppu_context*))
 {
     const uint32_t lr = (uint32_t)ctx->lr;
-    if (lr == 0x001020B4u) kz2_mouse_mounted(ctx, 0x74u, 0x78u, "mounted gun");          /* @0x101CC0 */
-    else if (lr == 0x000BF360u) kz2_mouse_mounted(ctx, 0x190u, 0x194u, "follow camera");  /* @0xBF250 */
+    if (lr == 0x001020B4u) kz2_mouse_mounted(ctx, 0x74u, 0x78u, KZ2_ML_GUN);          /* @0x101CC0 */
+    else if (lr == 0x000BF360u) kz2_mouse_mounted(ctx, 0x190u, 0x194u, KZ2_ML_CAM);   /* @0xBF250 */
     lifted(ctx);
 }
 #ifdef PPU_OVERRIDE_00081F10
 void func_00081F10(ppu_context* ctx) { kz2_right_stick(ctx, func_00081F10__lifted); }   // @0x00081F10 GetRightStick (1.29)
+#endif
+
+/* ---- Mouse look on the EXO (issue #124, an earlier change, ENHANCEMENT; 1.29 only) -----------------------------------------
+ * ExoSkeletonJoystickController C (vptr 0xF969AC; ctor @0x212520 stores it) is updated by its vtable slot 53 @0x22CF60:
+ * GetRightStick @0x22D210 into C+0x11C / C+0x120, scaled by res+0x74 / res+0x88 x pi/180 x f28 (f28 = the zoom
+ * setting's +0x34 while zoomed, C+0x11A, else 1); C+0x114 = -x (the body's turn rate). Then 0x14A228(C) at 0x22D25C
+ * (lr 0x22D260) returns C+0xC when it is a FollowCameraEntity (third person), else 0:
+ *   0 (first person): pitch = C+0x78 + C+0x120 x 1/15, wrapped, clamped to E+0x1A4..0x1A8, stored with yaw 0.0 through
+ *     the angle setter (vtable +0xB0 = 0xA7B60C). So the view's yaw is always the body's.
+ *   camera: the pitch is steered toward the camera's (at most res+0x88 deg/s); the camera reads the stick itself
+ *     (follow camera @0xBF250, the hook above).
+ * The body turns in ExoSkeletonMover's update @0x228A40 (r29 = C = E+0x11C): rate = C+0x114 x TurnSpeed (res+0x204) x
+ * pi/180, limited by MaxTurnAcceleration (res+0x218), kept in M+0x58; step f31 = M+0x58 x 1/15 (0x228E9C); heading =
+ * 0x589A0(direction) + f31 (0x228ED0); the body moves or turns (0x228688) when it moves or f31 is not ~0.
+ * Mouse: at lr 0x22D260 (the stick was read, so the controller takes input) the counts are taken (shared with the
+ * follow camera, which reads the whole stick in the same update); first person: the mouse's pitch goes into C+0x78
+ * before the game adds the stick, wraps and clamps it; the yaw waits in kz2_exo_pending and at lr 0x228EC0 (right
+ * after 0x589A0 returned the heading) is added to the step f31, so heading, turn test and movement all take it. Only
+ * for C with the joystick vptr (AI EXOs keep their own controller). Zoomed (C+0x11A) uses mouse_zoom_sensitivity. */
+#define KZ2_EXO_JOY_VPTR 0x00F969ACu      /* ExoSkeletonJoystickController vtable (0xF969A4 + 8) */
+#define KZ2_EXO_LR_CAMGET 0x0022D260u     /* 0x14A228 called at 0x22D25C in 0x22CF60 */
+#define KZ2_EXO_LR_HEADING 0x00228EC0u    /* 0x589A0 called at 0x228EBC in 0x228A40 */
+static kz2_exo_yaw kz2_exo_pending;
+/* An earlier change (ENHANCEMENT, test input only, off by default): KZ2_MOUSE_EXO_SCRIPT="T:dx,dy[*N] ..." (pad_mouse.h's
+ * format) adds counts to the EXO's reads only, T = seconds since the EXO first took input (the "first EXO update"
+ * line), so a scripted check does not depend on load time. Lines: "[mouse] EXO script: N event(s)", "first counts at
+ * t=", "done at t=..., sent dx,dy counts". The mounted switch and mouse_look gate it like the real mouse. */
+static kz2_ml_script kz2_exo_script = { {}, 0, 0, 0, 0, 0, -1.0 };
+[[maybe_unused]] static void kz2_mouse_exo(uint32_t C, int cam)
+{
+    if (!C || vm_read32(C) != KZ2_EXO_JOY_VPTR) return;
+    const double now = kz2_ml_now();
+    if (kz2_exo_script.t0 < 0.0) {
+        kz2_exo_script.t0 = now;
+        int bad = 0;
+        kz2_exo_script.n = pad_mouse_script_parse(getenv("KZ2_MOUSE_EXO_SCRIPT"), kz2_exo_script.ev, PAD_MOUSE_SCRIPT_MAX, &bad);
+        if (kz2_exo_script.n || bad)
+            fprintf(stderr, "[mouse] EXO script: %d event(s), %d unreadable (t=0 now)\n", kz2_exo_script.n, bad);
+    }
+    int dx = 0, dy = 0;
+    if (!kz2_mouse_mounted_take(KZ2_ML_EXO, now, &dx, &dy, &kz2_exo_script)) return;
+    const int zoomed = vm_read8(C + 0x11A) != 0;
+    float dyaw, dpitch;
+    kz2_mouse_angles(kz2_gameplay_get(), dx, dy, zoomed, &dyaw, &dpitch);
+    kz2_exo_yaw_add(&kz2_exo_pending, C, dyaw, now, 0.25);
+    const float p0 = kz2_gp_f32(C + 0x78);
+    float pitch = p0, unused = 0.0f;
+    if (!cam) {
+        kz2_mouse_mount_add(&unused, &pitch, NAN, dpitch);
+        uint32_t u;
+        memcpy(&u, &pitch, 4); vm_write32(C + 0x78, u);
+    }
+    if (kz2_ml_line_due(now))
+        fprintf(stderr, "[mouse] EXO C=0x%08X d=%d,%d %s%s yaw %+.5f pending, pitch %.5f->%.5f\n", C, dx, dy,
+                cam ? "third person (pitch follows the camera)" : "first person", zoomed ? " zoomed" : "", dyaw, p0, pitch);
+}
+[[maybe_unused]] static void kz2_exo_heading(ppu_context* ctx)
+{
+    const uint32_t C = (uint32_t)ctx->gpr[29];
+    if (!C || vm_read32(C) != KZ2_EXO_JOY_VPTR) return;
+    static unsigned s_n;
+    static int s_log = -1;
+    static double s_last;
+    if (s_log < 0) s_log = kz2_mouse_env_on("KZ2_MOUSE_LOG");
+    if (!s_n++) fprintf(stderr, "[mouse] EXO heading step hook reached (mover 0x228A40, C=0x%08X)\n", C);
+    const double now = kz2_ml_now();
+    const float dyaw = kz2_exo_yaw_take(&kz2_exo_pending, C, now, 0.25);
+    const float s0 = (float)ctx->fpr[31], s1 = dyaw == 0.0f ? s0 : kz2_mouse_exo_step(s0, dyaw);
+    if (dyaw != 0.0f) ctx->fpr[31] = (double)s1;
+    /* With the mouse log switch on: the body heading 0x589A0 returned (radians, before this step), at most every
+     * 0.25 s and at every mouse step; t = seconds since the EXO first took input (-1 before). */
+    if (s_log && (dyaw != 0.0f || now - s_last >= 0.25)) {
+        s_last = now;
+        fprintf(stderr, "[mouse] EXO heading t=%.3f h=%.5f step %.5f->%.5f\n",
+                kz2_exo_script.t0 < 0.0 ? -1.0 : now - kz2_exo_script.t0, (float)ctx->fpr[1], s0, s1);
+    }
+}
+#ifdef PPU_OVERRIDE_0014A228
+void func_0014A228(ppu_context* ctx)   // @0x0014A228 controller follow-camera getter (1.29)
+{
+    const uint32_t lr = (uint32_t)ctx->lr, C = (uint32_t)ctx->gpr[3];
+    func_0014A228__lifted(ctx);
+    if (lr == KZ2_EXO_LR_CAMGET) kz2_mouse_exo(C, (uint32_t)ctx->gpr[3] != 0);
+}
+#endif
+#ifdef PPU_OVERRIDE_000589A0
+void func_000589A0(ppu_context* ctx)   // @0x000589A0 heading of a direction (1.29)
+{
+    const uint32_t lr = (uint32_t)ctx->lr;
+    func_000589A0__lifted(ctx);
+    if (lr == KZ2_EXO_LR_HEADING) kz2_exo_heading(ctx);
+}
 #endif
 
 /* ---- Valves and demolition charges without a motion sensor (ENHANCEMENT; kz2_motion.h has the decode) ----

@@ -217,6 +217,44 @@ void kz2_mouse_mount_add(float* yaw, float* pitch, float dyaw, float dpitch)
     if (isfinite(dpitch)) *pitch += dpitch;
 }
 
+float kz2_mouse_exo_step(float step, float dyaw)
+{
+    return isfinite(dyaw) ? step - dyaw : step;
+}
+
+void kz2_exo_yaw_add(kz2_exo_yaw* p, uint32_t C, float dyaw, double now, double maxage)
+{
+    if (!isfinite(dyaw)) return;
+    if (p->C != C || !(now - p->t <= maxage)) p->yaw = 0.0f;
+    p->C = C;
+    p->yaw += dyaw;
+    p->t = now;
+}
+
+float kz2_exo_yaw_take(kz2_exo_yaw* p, uint32_t C, double now, double maxage)
+{
+    float y = 0.0f;
+    if (p->C == C && now >= p->t && now - p->t <= maxage) y = p->yaw;
+    p->yaw = 0.0f;
+    return y;
+}
+
+void kz2_mouse_share_take(kz2_mouse_share* s, int k, double now, double window, int raw_dx, int raw_dy, int* dx, int* dy)
+{
+    if (!s->init) {
+        s->init = 1;
+        for (int j = 0; j < KZ2_MOUSE_SHARE_N; j++) { s->dx[j] = s->dy[j] = 0; s->seen[j] = -1e30; }
+    }
+    if (k < 0 || k >= KZ2_MOUSE_SHARE_N) { *dx = raw_dx; *dy = raw_dy; return; }
+    s->seen[k] = now;
+    for (int j = 0; j < KZ2_MOUSE_SHARE_N; j++) {
+        if (now - s->seen[j] <= window) { s->dx[j] += raw_dx; s->dy[j] += raw_dy; }
+        else { s->dx[j] = s->dy[j] = 0; }
+    }
+    *dx = s->dx[k]; *dy = s->dy[k];
+    s->dx[k] = s->dy[k] = 0;
+}
+
 float kz2_mouse_pitch(float pitch, float dpitch, float pmin, float pmax)
 {
     float p = pitch + dpitch;

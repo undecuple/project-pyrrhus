@@ -74,6 +74,8 @@
 00173E80  # 1.29 SoldierJoystickController::UpdateLook (= v1.01 0x16E620): notes C and dt for the mouse look
 0015A7F0  # 1.29 controller view setter (vtable slot 44: C+0x74, pitch C+0x78, pitch rate C+0xFC): mouse look pre-hook at lr 0x174CE8
 00081F10  # 1.29 GetRightStick(input, &x, &y, ...): mouse look on the mounted gun (lr 0x1020B4) and the follow camera (lr 0xBF360), issue #124
+0014A228  # 1.29 controller follow-camera getter (C+0xC if a FollowCameraEntity, else 0): EXO mouse look at lr 0x22D260 in ExoSkeletonJoystickController update 0x22CF60 (issue #124, an earlier change)
+000589A0  # 1.29 heading of a direction (-atan2): EXO mouse turn added to the mover's heading step f31 at lr 0x228EC0 in ExoSkeletonMover update 0x228A40 (issue #124, an earlier change)
 000821D0  # 1.29 motion getter(device, &a, &b, &c, &g): the right stick's tilt at the charge's lr 0x119CFC and the valve's lr 0x127288 (motion = auto|off, an earlier change)
 001174A8  # 1.29 ExplosiveLocation arm update (entity): "[motion] charge arm step" lines
 00125BF0  # 1.29 ValveRep update (rep, vtable 0xF7C1D4 slot): "[motion] valve" angle lines

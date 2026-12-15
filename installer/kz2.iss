@@ -219,6 +219,10 @@ Source: "{#Payload}\kz2-setup\release\eboot_sha256.json"; DestDir: "{tmp}\vcheck
 ; and the toolkit's CMakeLists.txt (whether its source filter still drops paths with a "tests" folder: rc patch 2179)
 Source: "{#Payload}\kz2-setup\release\install_check.py"; DestDir: "{tmp}\vcheck"; Flags: dontcopy
 Source: "{#Payload}\kz2-setup\release\iso9660.py"; DestDir: "{tmp}\vcheck"; Flags: dontcopy
+; "Get the update from Sony" on the update and check pages: update_get.py (our glue) with the shared
+; update_fetch.py (Project Helghast, vendored unchanged; self-contained since an earlier change)
+Source: "{#Payload}\kz2-setup\release\update_get.py"; DestDir: "{tmp}\vcheck"; Flags: dontcopy
+Source: "{#Payload}\kz2-setup\release\update_fetch.py"; DestDir: "{tmp}\vcheck"; Flags: dontcopy
 Source: "{#Payload}\manifest.json"; DestDir: "{tmp}\vcheck"; Flags: dontcopy
 Source: "{#Payload}\ps3recomp\CMakeLists.txt"; DestDir: "{tmp}\vcheck"; DestName: "toolkit-CMakeLists.txt"; Flags: dontcopy
 ; The EBOOT page's version test reads firstrun_check's own table of known EBOOTs (size, SHA-256), not a copy of it
@@ -300,6 +304,8 @@ Filename: "{#SiteURL}"; Description: "Open the project page ({#SiteText})"; Flag
 ; The generated derivative goes with the port; the player's dump, update and RPCS3 folder are never touched.
 Type: filesandordirs; Name: "{app}\build"; Check: OwnedSub('build')
 Type: filesandordirs; Name: "{app}\logs"; Check: OwnedSub('logs')
+; The update packages downloaded from Sony (update_get.py: update-fetch\<title id>\, and RPCS3's install notes there)
+Type: filesandordirs; Name: "{app}\update-fetch"; Check: OwnedSub('update-fetch')
 ; The game's writable VFS root (launch.py ensure_vfs; from 0.1.8 the cache root, launch.py cache_root, and link-free: an update
 ; drops the link, the folder with the player's caches stays, the recorded alt folder too). Before: vfs\PS3_GAME is a directory junction to the
 ; player's dump and is removed as a link by CurUninstallStepChanged(usUninstall) before this list runs; nothing
@@ -366,6 +372,13 @@ var
   CheckMemo: TNewMemo;
   CheckGoOn: TNewCheckBox;
   CheckState: String;
+  { "Get the update from Sony" (update_get.py): the check page's button, shown when the update slot
+    is missing or wrong; a No to the offer is remembered for this setup run (no second offer) }
+  CheckGetUpd: TNewButton;
+  FetchDeclined: Boolean;
+  { the install folder this setup run downloaded into before installing (it then holds update-fetch\ only, and
+    InstallDirProblem must still treat it as new: OnlyFetchDir) }
+  FetchMadeDir: String;
   { Game paths used by the build: the pages' values, or what rpcs3_import.py found in the player's RPCS3 folder }
   DumpDir, UpdateDir, EbootFile, RpcsRoot: String;
   DumpInfo: TNewStaticText;
@@ -823,13 +836,31 @@ begin
 end;
 
 { '' when Dir (the final install folder) is acceptable, else the reason }
+{ True when Dir is the folder this setup run downloaded the update into (FetchMadeDir) and it holds nothing but that
+  download (update-fetch): still an empty folder for InstallDirProblem. Any other entry = not ours. }
+function OnlyFetchDir(Dir: String): Boolean;
+var
+  R: TFindRec;
+begin
+  Result := (FetchMadeDir <> '') and (CompareText(AddBackslash(Dir), AddBackslash(FetchMadeDir)) = 0);
+  if Result and FindFirst(AddBackslash(Dir) + '*', R) then begin
+    try
+      repeat
+        if (R.Name <> '.') and (R.Name <> '..') and (CompareText(R.Name, 'update-fetch') <> 0) then Result := False;
+      until not FindNext(R);
+    finally
+      FindClose(R);
+    end;
+  end;
+end;
+
 function InstallDirProblem(Dir: String): String;
 var
   D: String;
 begin
   Result := '';
   D := RemoveBackslashUnlessRoot(Dir);
-  if DirExists(D) and not DirIsEmpty(D) and not DirIsOurs(D) then begin
+  if DirExists(D) and not DirIsEmpty(D) and not DirIsOurs(D) and not OnlyFetchDir(D) then begin
     Result := 'The folder ' + D + ' already holds files that are not from {#AppDirName}. Setup installs only into an ' +
       'empty or new folder, or over an earlier {#AppDirName} install, so that installing, updating or uninstalling ' +
       'never deletes files it did not put there. Choose an empty or new folder (the default, ' +
@@ -1497,6 +1528,13 @@ begin
   CheckGoOn.Caption := 'Continue past the items marked WARN (they may still work)';
   CheckGoOn.SetBounds(0, CheckPage.SurfaceHeight - ScaleY(20), CheckPage.SurfaceWidth, ScaleY(20));
   CheckGoOn.Visible := False;
+  { Shown only when the update slot is missing or wrong (then the page's state is "wrong" and CheckGoOn is hidden, so
+    the two never share the row); its OnClick is set in CurPageChanged (GetUpdateClick comes after RunCheckPage) }
+  CheckGetUpd := TNewButton.Create(CheckPage);
+  CheckGetUpd.Parent := CheckPage.Surface;
+  CheckGetUpd.Caption := 'Get the update from Sony...';
+  CheckGetUpd.SetBounds(0, CheckPage.SurfaceHeight - ScaleY(24), ScaleX(200), ScaleY(24));
+  CheckGetUpd.Visible := False;
   { Install over an earlier version: the folders picked last time (RegisterPreviousData) }
   { RPCS3 is offered first when its usual folder exists here (display only; rpcs3_import.py does the real search) }
   SourcePage.Values[0] := True;
@@ -1590,6 +1628,116 @@ begin
   if MemoTasksInfo <> '' then Result := Result + NewLine + NewLine + MemoTasksInfo;
 end;
 
+{ ---- "Get the update from Sony": all logic is in tools/release/update_get.py and the shared
+  update_fetch.py (Project Helghast, vendored unchanged; host-tested, test_update_fetch.py). This only shows
+  the helper's offer, asks the two questions (both default to No) and passes the answers; nothing is contacted before
+  the first Yes, and RPCS3 is started only after the second. }
+
+{ A quoted command-line argument; trailing backslashes (a drive root such as D:\) are doubled so they cannot escape
+  the closing quote and swallow the next argument (the rule of Project Helghast's QArg) }
+function QArg(S: String): String;
+var
+  N: Integer;
+begin
+  N := 0;
+  while (N < Length(S)) and (S[Length(S) - N] = '\') do N := N + 1;
+  Result := '"' + S + Copy(S, Length(S) - N + 1, N) + '"';
+end;
+
+{ All values of Key in the helper's key=value lines, joined by Sep; '' when none }
+function FetchKV(Lines: TArrayOfString; Key, Sep: String): String;
+var
+  I: Integer;
+begin
+  Result := '';
+  for I := 0 to GetArrayLength(Lines) - 1 do
+    if Pos(Key + '=', Lines[I]) = 1 then begin
+      if Result <> '' then Result := Result + Sep;
+      Result := Result + Copy(Lines[I], Length(Key) + 2, MaxInt);
+    end;
+end;
+
+{ Where the disc's title id comes from: the picked dump (and RPCS3 from the usual places for the install), or the
+  player's RPCS3 folder (its games.yml names the disc) }
+function UpdateFetchSource: String;
+begin
+  if not SourcePage.Values[0] then
+    Result := '--disc ' + QArg(DumpPage.Values[0]) + ' --rpcs3 auto'
+  else if Trim(RpcsPage.Values[0]) = '' then
+    Result := '--rpcs3 auto'
+  else
+    Result := '--rpcs3 ' + QArg(RemoveBackslashUnlessRoot(RpcsPage.Values[0]));
+end;
+
+{ One update_get.py run (offer, run or clean) through RunHelper; the packages go to <install folder>\update-fetch }
+function UpdateFetchRun(Cmd, Args, Caption: String; Limit: Integer; var Lines: TArrayOfString): Boolean;
+var
+  ResFile, V: String;
+begin
+  Result := False;
+  if not VcheckExtracted then Exit;
+  V := ExpandConstant('{tmp}\vcheck\');
+  ResFile := HelperResFile('update-' + Cmd);
+  Result := RunHelper('update_get ' + Cmd, V + 'python\python.exe', QArg(V + 'update_get.py') + ' ' + Cmd + ' ' +
+    Args + ' --root ' + QArg(RemoveBackslashUnlessRoot(WizardDirValue)) + ' --out ' + QArg(ResFile), '', ResFile,
+    Caption, Limit) and LoadStringsFromFile(ResFile, Lines);
+end;
+
+{ The offer, the two questions, the download and RPCS3's install, the clean-up question. -> the installed update
+  folder (first-run's U1-U3 passed on it), or '' (nothing to offer, a No, or a failure the player was shown) }
+function GetUpdateFromSony: String;
+var
+  Lines: TArrayOfString;
+  Offer, Install, Clean, Args, Status: String;
+begin
+  Result := '';
+  if FetchDeclined then Exit;
+  if not UpdateFetchRun('offer', UpdateFetchSource, 'Reading your disc...', 120, Lines) then begin
+    Log('update fetch: the offer did not run');
+    Exit;
+  end;
+  if FetchKV(Lines, 'status', '') <> 'ok' then begin
+    Log('update fetch: nothing to offer');
+    Exit;
+  end;
+  Offer := FetchKV(Lines, 'line', #13#10);
+  Install := FetchKV(Lines, 'install', '');
+  Clean := FetchKV(Lines, 'clean', '');
+  Log('update fetch: offered');
+  if MsgBox(Offer + #13#10 + #13#10 + 'Download it from Sony now?', mbConfirmation, MB_YESNO or MB_DEFBUTTON2) <> IDYES
+  then begin
+    FetchDeclined := True;
+    Log('update fetch: declined');
+    Exit;
+  end;
+  Args := UpdateFetchSource + ' --yes';
+  if (Install <> '') and (MsgBox(Install, mbConfirmation, MB_YESNO or MB_DEFBUTTON2) = IDYES) then
+    Args := Args + ' --yes-install'
+  else
+    Log('update fetch: RPCS3 not to be started');
+  FetchMadeDir := RemoveBackslashUnlessRoot(WizardDirValue);
+  { The shared fetch's own limits end it well within this: each package's deadline is its size at 50 KB/s plus 2
+    minutes, and each RPCS3 install 10 minutes }
+  if not UpdateFetchRun('run', Args, 'Downloading the update from Sony and checking it (then your RPCS3 installs ' +
+     'it). This takes a few minutes.', 7200, Lines) then begin
+    Log('update fetch: no result');
+    MsgBox('The download did not finish. Try again, or install the update by hand (see Getting your files).',
+      mbError, MB_OK);
+    Exit;
+  end;
+  Status := FetchKV(Lines, 'status', '');
+  Log('update fetch: ' + Status + ' (' + FetchKV(Lines, 'code', '') + ')');
+  if Status = 'ok' then begin
+    Result := FetchKV(Lines, 'update', '');
+    if (Clean <> '') and (MsgBox('The update is installed and checked: ' + Result + #13#10 + #13#10 + Clean,
+        mbConfirmation, MB_YESNO or MB_DEFBUTTON2) = IDYES) then begin
+      if UpdateFetchRun('clean', UpdateFetchSource, 'Deleting the downloaded packages...', 120, Lines) then
+        Log('update fetch: packages deleted');
+    end;
+  end else
+    MsgBox(FetchKV(Lines, 'reason', #13#10 + #13#10), mbError, MB_OK);
+end;
+
 { The check page: install_check.py on the picked files (or on the RPCS3 folder) and the install folder; its page
   lines go into the memo, its status decides whether Next is allowed. No result = not blocked (the build's first step,
   firstrun_check.py, checks the files anyway) and the memo says so. }
@@ -1602,6 +1750,7 @@ begin
   CheckState := '';
   CheckGoOn.Checked := False;
   CheckGoOn.Visible := False;
+  CheckGetUpd.Visible := False;
   CheckMemo.Lines.Clear;
   V := ExpandConstant('{tmp}\vcheck\');
   if VcheckExtracted then begin
@@ -1621,17 +1770,50 @@ begin
         if Pos('status=', Lines[I]) = 1 then CheckState := Copy(Lines[I], 8, MaxInt);
         if Pos('LINE ', Lines[I]) = 1 then CheckMemo.Lines.Add(Copy(Lines[I], 6, MaxInt));
         if Pos('CHECK', Lines[I]) = 1 then Log('install check: ' + Copy(Lines[I], 1, Pos(' reason=', Lines[I] + ' reason=') - 1));
+        { no usable update (U0/U1/U3): the download from Sony is offered (not after a No in this setup run) }
+        if ((Pos('CHECK slot=update state=missing', Lines[I]) = 1) or
+            (Pos('CHECK slot=update state=wrong', Lines[I]) = 1)) and not FetchDeclined then
+          CheckGetUpd.Visible := True;
       end;
   end;
   if CheckState = '' then
     CheckMemo.Lines.Add('The check could not run here. The build''s first step checks your files and says what is ' +
       'wrong, if anything.');
+  if CheckGetUpd.Visible then begin
+    CheckMemo.Lines.Add('');
+    CheckMemo.Lines.Add('Setup can download the update (1.28, then 1.29) for your disc from Sony''s own servers ' +
+      'and have your RPCS3 install it: "Get the update from Sony..." below shows what and from where first.');
+  end;
   CheckGoOn.Visible := CheckState = 'warn';
+end;
+
+{ The check page's button: the download, then the page checks again (with the new update folder on the manual route) }
+procedure GetUpdateClick(Sender: TObject);
+var
+  Upd: String;
+begin
+  Upd := GetUpdateFromSony;
+  if (Upd <> '') and not SourcePage.Values[0] then UpdatePage.Values[0] := Upd;
+  RunCheckPage;
+end;
+
+{ The manual update page, when the picked folder is no usable update: the download from Sony is offered once; True
+  when it installed one (the page then holds the new folder and Next goes on) }
+function UpdateFromSonyOK: Boolean;
+var
+  Upd: String;
+begin
+  Upd := GetUpdateFromSony;
+  Result := (Upd <> '') and UpdateOK(Upd);
+  if Result then UpdatePage.Values[0] := Upd;
 end;
 
 procedure CurPageChanged(CurPageID: Integer);
 begin
-  if CurPageID = CheckPage.ID then RunCheckPage;
+  if CurPageID = CheckPage.ID then begin
+    CheckGetUpd.OnClick := @GetUpdateClick;
+    RunCheckPage;
+  end;
   if (CurPageID = wpFinished) and BuildFailed then begin
     if BuildStopped then
       WizardForm.FinishedLabel.Caption := 'Project Pyrrhus is installed; the build was stopped. Start Project ' +
@@ -1788,6 +1970,9 @@ begin
       MsgBox(Problem, mbError, MB_OK);
       Result := False;
     end else if not UpdateOK(UpdatePage.Values[0]) then begin
+      { No usable update here: first the offer to download it from Sony (once per setup run, both questions default
+        to No); only when that installed nothing, the steps below }
+      if not UpdateFromSonyOK then begin
       { A missing 1.29 update stops here with the steps; Next again = check again. UpdateProblem names the path and
         what is wrong there (Project Helghast PR #14).
         ASSUMPTION: the exact RPCS3/PS3 wording is to be checked against RPCS3's own docs before release. }
@@ -1801,6 +1986,7 @@ begin
         '  - with RPCS3: install the 1.29 update in RPCS3 (see its documentation).' + #13#10 + #13#10 +
         'Then select the folder again and press Next to check again.', mbError, MB_OK);
       Result := False;
+      end;
     end;
   end else if CurPageID = CheckPage.ID then begin
     if CheckState = 'wrong' then begin

@@ -1687,16 +1687,35 @@ def _rpcs3():
     return rpcs3_import
 
 
+# an earlier change: the console's pointer to "Get the update from Sony" (update_get.py); the offer itself, with the
+# packages, sizes and servers, comes only after d, and asks again before anything is contacted
+FETCH_HINT = ("Or press d: the setup can download the 1.28 and 1.29 packages for your disc from Sony's own servers "
+              "and have your RPCS3 install them. It shows what and from where first, and asks.")
 RPCS3_CONFIRM = ("Setup reads it in place (never changed, never copied) and looks only at Killzone 2 "
                  "(BCUS98116, BCES00081, BCAS20066, BCJS30032) in it.")
 
 
-def rpcs3_step(a, ask, say, notes):
+def update_fetch_offer(root, disc, rpcs3, ask, say, notes):
+    """"Get the update from Sony" in the console (the portable zip's run.cmd and the launcher's first-run window), the
+    name Project Helghast's firstrun.py gives it: the offer with the exact packages, sizes and servers, a yes (default
+    no), a second yes before the player's RPCS3 is started, then the shared fetch and install (update_get.console ->
+    update_fetch.py) and first-run's own U1-U3 checks on the result. rpcs3: {"root": DIR}, a folder, or ''/None (then
+    the known places). -> the installed update folder, or '' (not offered, declined or failed: the reasons are on
+    screen). Nothing is contacted before the yes."""
+    sys.path.insert(0, HERE)
+    import update_get
+    hint = (rpcs3 or {}).get("root", "") if isinstance(rpcs3, dict) else (rpcs3 or "")
+    return update_get.console(root, disc, hint, ask, say, notes)
+
+
+def rpcs3_step(a, ask, say, notes, install_root=""):
     """"Use my RPCS3 install" (portable zip text UI, first run): -> (dump, update, eboot) or None (the player picks the
     folders themselves) or False (quit). Reads nothing but RPCS3's two settings files until the player says yes to a
     folder; a disc or dev_hdd0 that RPCS3 keeps outside it is asked about separately. firstrun_check still does the
-    hash checks on whatever this returns."""
+    hash checks on whatever this returns. With install_root (interactive()), a disc without a usable update gets the
+    download offer once (update_fetch_offer)."""
     ri = _rpcs3()
+    offered = False
 
     def yes(q, default):
         r = ask(f"{q} [{'Y/n' if default else 'y/N'}] ").strip().lower()
@@ -1738,7 +1757,19 @@ def rpcs3_step(a, ask, say, notes):
             say(h)
         if res["status"] == "not_found":
             return None
-        r = ask("Enter = check again, c = pick the folders myself, q = quit: ").strip().lower()
+        # no usable update in RPCS3 but its disc is there: d = the download from Sony, once (update_get.py; needs the
+        # install folder, so only interactive() passes install_root)
+        fetchable = bool(install_root and res.get("dump") and not res.get("update") and not offered
+                         and res.get("title") in _fc().UPDATE_PACKAGES)
+        if fetchable:
+            say("")
+            say(FETCH_HINT)
+        r = ask("Enter = check again, " + ("d = download the update from Sony, " if fetchable else "")
+                + "c = pick the folders myself, q = quit: ").strip().lower()
+        if fetchable and r.startswith("d"):
+            offered = True
+            update_fetch_offer(install_root, res["dump"], {"root": res["root"]}, ask, say, notes)
+            continue
         if r.startswith("q"):
             return False
         if r.startswith("c"):
@@ -2098,7 +2129,8 @@ def interactive(a, root, log_path, notes, ask=input, out=sys.stdout, check=_chec
         elf = os.path.abspath(a.eboot) if a.eboot else ""
         notes.append("# folders from setup: checked first")
     skip = given
-    got = None if (a.dump or a.update or a.eboot) else rpcs3_step(a, ask, say, notes)
+    got = None if (a.dump or a.update or a.eboot) else rpcs3_step(a, ask, say, notes, root)
+    fetch_offered = False   # the Sony download is offered at most once per start (a no is not asked again)
     if got is False:
         return False
     if got:
@@ -2173,11 +2205,19 @@ def interactive(a, root, log_path, notes, ask=input, out=sys.stdout, check=_chec
                 pk = _fc().packages_text(tid)
                 if pk:   # the two package files of the disc's region (2026-12-09)
                     say(pk[0].upper() + pk[1:] + ".")
+            # no usable update (U0/U1/U3 FAIL) for a known disc: d = the download from Sony (the
+            # offer and its own yes come after d, so the answers of a run without it are unchanged)
+            fetchable = bool(codes & {"U0", "U1", "U3"}) and not fetch_offered and \
+                _fc().own_disc_id(dump) in _fc().UPDATE_PACKAGES
             if guide:
                 say("")
                 say(guide)
+            if fetchable:
+                say("")
+                say(FETCH_HINT)
             try:
-                r = ask("Fix the FAIL lines, then Enter = check again, c = change the folders, q = quit: ").strip().lower()
+                r = ask("Fix the FAIL lines, then Enter = check again, c = change the folders, "
+                        + ("d = download the update from Sony, " if fetchable else "") + "q = quit: ").strip().lower()
             except (EOFError, StopIteration):
                 # input has ended (a closed console, a script out of answers): stop with the FAIL lines above instead of
                 # asking again for ever (from Project Helghast PR #17)
@@ -2189,6 +2229,14 @@ def interactive(a, root, log_path, notes, ask=input, out=sys.stdout, check=_chec
             if r.startswith("q"):
                 record_paths(root, dump, upd, elf, {i for i in inputs if i} or {"dump", "update", "eboot"})
                 return False
+            if fetchable and r.startswith("d"):
+                fetch_offered = True
+                new = update_fetch_offer(root, dump, getattr(a, "rpcs3_root", "") or getattr(a, "rpcs3", ""),
+                                         ask, say, notes)
+                if new:
+                    upd = new
+                    say("")
+                continue      # check again (the new update folder, or the same files after a no)
             if r.startswith("c"):
                 # change the folders: the prompts come back for the inputs that failed, starting from these answers
                 skip, wrong = False, (inputs if inputs and None not in inputs else None)

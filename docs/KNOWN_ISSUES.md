@@ -52,8 +52,8 @@ If something does not start, see [TROUBLESHOOTING.md](TROUBLESHOOTING.md). If yo
 
 ## Audio
 
-- **Stereo only.** The PS3 outputs 5.1 or 7.1; the port has no surround output yet. In development builds after
-  v0.1.15 the game is told the output is stereo and makes its own stereo mix (not yet tried in the game); with
+- **Stereo only.** The PS3 outputs 5.1 or 7.1; the port has no surround output yet. Since v0.1.16
+  the game is told the output is stereo and makes its own stereo mix (not yet tried in the game); with
   `stereo = 0` under `[audio]` in `gameplay.ini` it mixes 5.1 and the port folds that down to stereo, as up to v0.1.15.
 - **Movies:** the intro movie plays with picture and sound; it is the only one of the game's 28 movies tried so far. In
   an early test its sound crackled; a fix is in and a later test heard no crackle, but it has not been checked on other
@@ -141,7 +141,7 @@ If something does not start, see [TROUBLESHOOTING.md](TROUBLESHOOTING.md). If yo
   - A pad whose gyro reaches Windows only through a DSU (cemuhook) server can tilt for real. Examples are DS4Windows, DualSenseX, a Steam Deck or a phone DSU app. Set `dsu_port = on` (port 26760) or the server's port in `gameplay.ini`.
   - DSU is off by default and talks only to 127.0.0.1. It was tested only against a fake server on the same computer, not a real one. The direction of the tilt is not yet checked; both directions are used.
   - Not yet played through a valve or charge in the game, nor a full play-through of the second mission.
-- **Keyboard and mouse:** the game can be played with a keyboard and mouse: the mouse looks and aims, and its buttons fire and zoom by default (`keybinds.ini`). Mouse look has only been checked in scripted test runs, not yet by hand. Development builds after v0.1.14 add mouse look for mounted guns and the EXO (issue #124). It still needs gameplay testing. Other vehicles may still need a pad.
+- **Keyboard and mouse:** the game can be played with a keyboard and mouse: the mouse looks and aims, and its buttons fire and zoom by default (`keybinds.ini`). Mouse look has only been checked in scripted test runs, not yet by hand. From v0.1.15 the game has mouse look for mounted guns and the EXO (issue #124). It still needs gameplay testing. Other vehicles may still need a pad.
 
 ## Game data and version
 

@@ -4,6 +4,14 @@ All notable changes for players, newest first, in the style of [Keep a Changelog
 port is early and experimental (partly playable): see [RELEASE-CRITERIA.md](docs/RELEASE-CRITERIA.md). Versions follow
 `vMAJOR.MINOR.PATCH`; up to `v0.1.13` every release was a GitHub pre-release, from `v0.1.14` they are full releases.
 
+## [0.1.17] - 2026-12-14 (release)
+
+### Added
+- **Setup: get the update from Sony, only when you say yes.** When no usable update is found (U0, U1 or U3), the setup's update and check pages ("Get the update from Sony..."), and the first-run console of the launcher and the portable zip (`d`), can download your disc's 1.28 and 1.29 packages from Sony's own servers and have your RPCS3 install them, 1.28 first. You see the files, their sizes, the servers and the folder first, and two questions (download; start RPCS3), both No by default. Each package is checked against Sony's list (size and SHA-1, read over a pinned HTTPS connection), its own checksum and title id, and the sizes this release knows; the installed folder must then pass the first-run update checks. Without RPCS3 the packages are only downloaded. Tried with the US disc's packages from Sony's servers, installed by RPCS3 on Linux; not yet tried on Windows. The download code is shared with Project Helghast (the Killzone 3 PC port). See [PRIVACY](docs/PRIVACY.md) and [GETTING-FILES](docs/GETTING-FILES.md#get-the-update-from-sony).
+
+### Fixed
+- **Mouse look turns and aims the EXO (issue #124).** v0.1.15 fed the mouse to the follow camera and the mounted guns, but the EXO has its own controls, which set its view back every frame. The mouse now turns the EXO's body and tilts its view (in first person; in third person the camera follows too). `KZ2_MOUSE_MOUNTED=0` or mouse look off turns it off. Checked in a scripted run in Maelstra Barrens under Proton; not yet tried by hand.
+
 ## [0.1.16] - 2026-12-10 (release)
 
 ### Fixed

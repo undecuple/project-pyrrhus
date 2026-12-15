@@ -88,6 +88,28 @@ float kz2_mouse_pitch(float pitch, float dpitch, float pmin, float pmax);
  * left), mouse up = pitch UP (dpitch > 0, as on foot; invert_y is in kz2_mouse_angles). */
 void kz2_mouse_mount_add(float* yaw, float* pitch, float dyaw, float dpitch);
 
+/* Issue #124, an earlier change: the EXO (ExoSkeletonJoystickController) keeps no absolute yaw. Its update @0x22CF60 turns the
+ * stick's x into a body turn rate (C+0x114 = -x x ...), and ExoSkeletonMover's update @0x228A40 adds one heading step
+ * f31 = rate x 1/15 to the heading of the body's direction (0x589A0's result, `fadds f1,f1,f31` @0x228ED0). The mouse's
+ * turn is added to that step: mouse right turns right = heading DOWN (the same sign as kz2_mouse_mount_add's yaw). A
+ * non-finite dyaw leaves the step as it is. */
+float kz2_mouse_exo_step(float step, float dyaw);
+
+/* The EXO's mouse yaw waits from the controller update (where the counts are taken) to the mover's next heading step.
+ * One slot, keyed by the controller: add() starts over when the controller differs or the slot is older than `maxage`
+ * seconds; take() returns the yaw only for the same controller within `maxage` and empties the slot (else 0). */
+typedef struct { uint32_t C; float yaw; double t; } kz2_exo_yaw;
+void  kz2_exo_yaw_add(kz2_exo_yaw* p, uint32_t C, float dyaw, double now, double maxage);
+float kz2_exo_yaw_take(kz2_exo_yaw* p, uint32_t C, double now, double maxage);
+
+/* Mouse counts shared by look readers that each read the whole right stick in one game update (the EXO's controller
+ * and its follow camera in third person: the stick reaches both, the mouse counts are taken once). A reader k takes:
+ * the counts newly read from the device (raw) go to every reader that took within `window` seconds (k included), a
+ * reader idle for longer drops what it held; k's sum is returned and emptied. */
+#define KZ2_MOUSE_SHARE_N 2
+typedef struct { int dx[KZ2_MOUSE_SHARE_N], dy[KZ2_MOUSE_SHARE_N]; double seen[KZ2_MOUSE_SHARE_N]; int init; } kz2_mouse_share;
+void kz2_mouse_share_take(kz2_mouse_share* s, int k, double now, double window, int raw_dx, int raw_dy, int* dx, int* dy);
+
 /* Last look device for aim_assist=auto (Project Helghast's rule: no assist while the mouse drives the look). A look
  * update with mouse counts makes it the mouse; a right stick (pad or keyboard keys) past `dead` makes it the stick. */
 typedef struct { int mouse; } kz2_look_src;
