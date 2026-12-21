@@ -1,3 +1,9 @@
+> [!IMPORTANT]
+> **This ps3recomp build is frozen.** 0.1.17 is the last release: there will be no more releases or fixes for it.
+> This repository will become the native Godot port of Killzone 2: the game's code recompiled to run in the Godot engine, built on your PC from your own disc, with no emulation. It has no date yet.
+> When the switch happens, the current code stays on the `ps3recomp-frozen` branch (with a tag), and every existing release stays downloadable.
+> Issues stay open for help with the current build. Details: [#149](https://github.com/undecuple/project-pyrrhus/issues/149).
+
 <p align="center">
   <img src="assets/banner.png" srcset="assets/banner@2x.png 2x" width="1280"
        alt="Project Pyrrhus. Killzone 2: Unofficial PC Port (static recompilation), built on your PC from your own game">
