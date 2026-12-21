@@ -5,6 +5,8 @@ Non-original features are opt-in where they change gameplay; display and input i
 Where each feature of the PS3 game stands today, and the port-only features: [FEATURES.md](FEATURES.md). What is broken
 or unfinished: [KNOWN_ISSUES.md](KNOWN_ISSUES.md).
 
+> **This build is frozen; the port is moving to Godot.** 0.1.17 is the last release of this static-recompilation build. The next version runs in the Godot engine: built on your PC from your own disc dump, with the game's code recompiled ahead of time and nothing emulated while it runs. It is work in progress, with no date yet, and every existing release stays downloadable. Details: [#149](https://github.com/undecuple/project-pyrrhus/issues/149).
+
 [Release criteria](RELEASE-CRITERIA.md) say when a tag is a preview and when the port counts as playable.
 
 ## 1. The first level, then the campaign, playable at speed  🔧

@@ -2,6 +2,8 @@
 
 The full status of the port. The short version is in the [README](../README.md).
 
+> **This build is frozen; the port is moving to Godot.** 0.1.17 is the last release of this static-recompilation build. The next version runs in the Godot engine: built on your PC from your own disc dump, with the game's code recompiled ahead of time and nothing emulated while it runs. It is work in progress, with no date yet, and every existing release stays downloadable. Details: [#149](https://github.com/undecuple/project-pyrrhus/issues/149).
+
 > **Status: early, partly playable.** The game's code is translated, and the Windows program builds and starts. The
 > intro movie plays, the menus run with sound, and the first level loads and draws, but
 > **at about 23 frames per second** in one 330 s scripted run after a logging fix (the PS3 runs it at 30; earlier

@@ -1,5 +1,7 @@
 # How it works
 
+> **This build is frozen; the port is moving to Godot.** 0.1.17 is the last release of this static-recompilation build. The next version runs in the Godot engine: built on your PC from your own disc dump, with the game's code recompiled ahead of time and nothing emulated while it runs. It is work in progress, with no date yet, and every existing release stays downloadable. Details: [#149](https://github.com/undecuple/project-pyrrhus/issues/149).
+
 ## What kind of port is this?
 
 "Recomp" covers a wide range: from an emulator's work done ahead of time up to a full rewrite. This port is a static
