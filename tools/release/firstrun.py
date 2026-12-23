@@ -1677,8 +1677,8 @@ and nothing of the game is copied; the files it generates are your own and must 
 UPDATE_HELP = """The update of your disc's region is required: 1.28, then 1.29, installed on top of each other into the
 same folder (1.29 is not cumulative: 1.29 alone is not enough). Install both on your PS3 (then copy
 dev_hdd0/game/<your disc's title id>) or install both in RPCS3 (see its documentation). The port cannot decrypt the EBOOT: it needs
-a decrypted EBOOT.elf, made from your own copy, in the update's USRDIR folder. This project ships no decryption tools
-or instructions."""
+a decrypted EBOOT.elf, made from your own copy, in the update's USRDIR folder. This project gives no decryption
+instructions."""
 EBOOT_AGAIN = ("The EBOOT must be the {want} update's one, not the disc's: EBOOT.elf, the decrypted form of EBOOT.BIN in "
                "the update's USRDIR folder ({usrdir}), made from your own copy.")
 def _rpcs3():

@@ -120,7 +120,8 @@ specific file or folder.
 When `USRDIR/EBOOT.elf` is already inside the update folder, the setup offers it as the EBOOT. When you give a folder
 instead of the file, the setup looks for `EBOOT.elf` in it and in its `USRDIR` folder, and says where it looked when it
 finds none. The port cannot decrypt
-the EBOOT itself, and this project gives no decryption tools or instructions.
+the EBOOT itself, and this project gives no decryption instructions. The releases do include toolkit files that hold
+fixed PlayStation platform keys (PS3 and PSP); see NOTICE.md.
 
 You give these once. The setup writes them into the install folder's `kz2-install.ini`.
 

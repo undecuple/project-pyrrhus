@@ -93,7 +93,7 @@ Optional features, in the same three states (both new in 0.1.7):
 
 1. Download `Project-Pyrrhus-setup.exe` (or the portable zip, `Project-Pyrrhus-<version>-Windows-x64.zip`; up to v0.1.13 it was named `-portable.zip`) from <!-- version -->[v0.1.17](https://github.com/undecuple/project-pyrrhus/releases/tag/v0.1.17)<!-- /version --> on the [releases page](https://github.com/undecuple/project-pyrrhus/releases). Releases up to v0.1.13 were pre-releases; later ones are full releases, still early and experimental. You should see the file in your Downloads folder.
 2. Run it and point it at your disc dump, the 1.29 update and the decrypted EBOOT. If you play in RPCS3, "Use my RPCS3 install" fills in the paths it finds. Pick any missing inputs yourself. Setup checks your files and names any problems.
-3. Let it build. The first start translates and builds the game's code on your PC, which takes a while (about 18 minutes with four jobs). No game code, assets or keys are shipped or downloaded.
+3. Let it build. The first start translates and builds the game's code on your PC, which takes a while (about 18 minutes with four jobs). No game code or assets are shipped, and the setup downloads none unless you choose to fetch the official 1.28 and 1.29 updates from Sony's servers.
 4. Start the game from the launcher. You should see the intro movie, then the menus.
 
 Do not install into a OneDrive folder. Native Windows is not yet confirmed by us, although players report playing there.

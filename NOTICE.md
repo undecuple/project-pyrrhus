@@ -97,9 +97,16 @@ Killzone 2 or any other software, data or trademark of Sony Interactive Entertai
 
 ## Rights holders
 
-- **No circumvention tools.** This repository and its releases ship no decryption or copy-protection circumvention
-  tools, no keys and no instructions for decrypting game files. The port only reads a decrypted EBOOT that players
-  make themselves from their own copy of the game.
+- **Decryption and keys.** The port gives no instructions for decrypting game files. It only reads a decrypted EBOOT
+  that players make themselves from their own copy of the game. Releases 0.1.1 to 0.1.17 include the source of the
+  upstream ps3recomp toolkit (MIT), which the setup compiles on the player's machine. Four of its files hold fixed
+  PlayStation platform keys (PS3 and PSP):
+  - an EDAT and SDATA file reader (`libs/filesystem/edat.c` and `runtime/ppu/sdata_decrypt.h`);
+  - a package extractor (`tools/pkg_extract.py`);
+  - `tools/extract_jobmods.py`.
+  The setup never runs either tool. `edat.c` is compiled into the game, but Killzone 2's disc and its 1.29 update hold
+  no EDAT or SDATA files, so it decrypts nothing there. `sdata_decrypt.h` is not compiled. The next release leaves all
+  four files out.
 - **Contact.** If you hold rights in material you believe is in this repository, report it privately through this
   repository's *Security* tab (*Report a vulnerability*). We review every report promptly and remove anything
   identified as infringing while it is checked.

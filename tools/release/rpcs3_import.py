@@ -44,8 +44,8 @@ SAVE_USER = "00000001"   # cellSaveData's user folder (ps3recomp cellSaveData.c:
 
 # ---- user-facing texts (public prose: gated by the maintainer)
 HELP_DECRYPT = ("No decrypted EBOOT.elf was found in the update's USRDIR folder. The port cannot decrypt it. It needs "
-                "a decrypted EBOOT.elf, made from your own copy, in that folder. This project ships no decryption "
-                "tools or instructions.")
+                "a decrypted EBOOT.elf, made from your own copy, in that folder. This project gives no decryption "
+                "instructions.")
 HELP_ENCRYPTED = ("This EBOOT is still encrypted. The port cannot decrypt it. It needs a decrypted EBOOT.elf, made "
                   "from your own copy, in the same folder.")
 # RPCS3 steps are named, never spelt out as menu paths: "install the update in RPCS3 (see its documentation)",

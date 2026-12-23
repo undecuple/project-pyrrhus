@@ -1513,7 +1513,7 @@ begin
     'The 1.29 update''s EBOOT, decrypted.',
     'The port cannot decrypt it. It needs EBOOT.elf, the decrypted form of EBOOT.BIN in the 1.29 update''s USRDIR ' +
     'folder (dev_hdd0\game\<title id>\USRDIR), made from your own copy. Not the disc''s PS3_GAME\USRDIR\EBOOT: ' +
-    'that one is 1.01, and this release needs the 1.29 one. This project ships no decryption tools or instructions.');
+    'that one is 1.01, and this release needs the 1.29 one. This project gives no decryption instructions.');
   EbootPage.Add('EBOOT.elf:', 'ELF files (*.elf)|*.elf|All files|*.*', '.elf');
   CheckPage := CreateCustomPage(EbootPage.ID, 'Check your files',
     'Every file is checked before the build starts.');
