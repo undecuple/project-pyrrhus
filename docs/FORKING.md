@@ -137,7 +137,8 @@ repo; keep that limit.
 
 ## What the user supplies
 
-Nothing from the game is in this repository or in a release. Each user brings their own copy of the US disc
+No disc files or game assets are in this repository or in a release (two native SPU job bodies are hand-ported from
+the game's job code, and a few small items copied from the game are being replaced; NOTICE.md lists both). Each user brings their own copy of the US disc
 (BCUS98116; the European, Asian and Japanese discs are accepted but untested), the 1.29 update of the same region,
 and a decrypted executable made from their own copy. This project gives no tools or
 instructions for making that executable; [RPCS3](https://rpcs3.net/) and its documentation are the place to start

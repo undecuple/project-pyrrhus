@@ -11,7 +11,7 @@ url: "https://github.com/undecuple/project-pyrrhus"
 license: MIT
 abstract: >-
   Killzone 2 // Unofficial PC Port (static recompilation). A native PC port of Killzone 2 (PS3) by static recompilation of its PPU and SPU code on ps3recomp, with the PS3
-  system software it calls reimplemented and graphics on Direct3D 12. Contains no game code or data.
+  system software it calls reimplemented and graphics on Direct3D 12. Contains no disc files or game assets.
 keywords:
   - static recompilation
   - PS3

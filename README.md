@@ -46,7 +46,7 @@ An unofficial fan port by static recompilation.</p>
 
 **Project Pyrrhus** is an unofficial fan port of Killzone 2 (PS3) to Windows x64. The game's own code is recompiled ahead of time to a native program, and the setup builds it on your PC from your own copy.
 
-> **Bring your own game.** This repository holds no game code, assets, keys or firmware, and downloads none. You
+> **Bring your own game.** This repository holds no disc files, game assets, keys or firmware, and downloads none. You
 > need your own Killzone 2 disc dump, its 1.29 update and the decrypted EBOOT made from your copy
 > ([what each must contain](docs/GETTING-FILES.md)).
 
@@ -93,7 +93,7 @@ Optional features, in the same three states (both new in 0.1.7):
 
 1. Download `Project-Pyrrhus-setup.exe` (or the portable zip, `Project-Pyrrhus-<version>-Windows-x64.zip`; up to v0.1.13 it was named `-portable.zip`) from <!-- version -->[v0.1.17](https://github.com/undecuple/project-pyrrhus/releases/tag/v0.1.17)<!-- /version --> on the [releases page](https://github.com/undecuple/project-pyrrhus/releases). Releases up to v0.1.13 were pre-releases; later ones are full releases, still early and experimental. You should see the file in your Downloads folder.
 2. Run it and point it at your disc dump, the 1.29 update and the decrypted EBOOT. If you play in RPCS3, "Use my RPCS3 install" fills in the paths it finds. Pick any missing inputs yourself. Setup checks your files and names any problems.
-3. Let it build. The first start translates and builds the game's code on your PC, which takes a while (about 18 minutes with four jobs). No game code or assets are shipped, and the setup downloads none unless you choose to fetch the official 1.28 and 1.29 updates from Sony's servers.
+3. Let it build. The first start translates and builds the game's code on your PC, which takes a while (about 18 minutes with four jobs). No disc files or game assets are shipped, and the setup downloads none unless you choose to fetch the official 1.28 and 1.29 updates from Sony's servers.
 4. Start the game from the launcher. You should see the intro movie, then the menus.
 
 Do not install into a OneDrive folder. Native Windows is not yet confirmed by us, although players report playing there.
@@ -179,7 +179,7 @@ The port's own code, tools and documentation: [MIT](LICENSE). Third-party compon
 
 *Pyrrhus* is the Helghast capital where most of Killzone 2 is fought. Project Pyrrhus is a fan project, not official and not affiliated with or endorsed by Sony Interactive Entertainment or Guerrilla Games.
 
-**You need your own copy of the game.** This repository contains only the port: source code, patches to the recompiler, tools and documentation. It contains no game code, data, assets, keys or firmware, and it never will. Killzone 2 is © Sony Interactive Entertainment.
+**You need your own copy of the game.** This repository contains only the port: source code, patches to the recompiler, tools and documentation. It contains no disc files, game assets, keys or firmware, and it never will. Two native SPU job bodies are hand-ported from the game's job code and follow it closely, and a few small items copied from the game are being replaced; [NOTICE.md](NOTICE.md) lists both. Killzone 2 is © Sony Interactive Entertainment.
 
 <p align="center"><img src="assets/divider-rule.png" width="900" alt=""></p>
 

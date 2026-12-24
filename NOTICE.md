@@ -86,9 +86,25 @@ Killzone and Killzone 2 are trademarks of Sony Interactive Entertainment. This p
 endorsed by Sony Interactive Entertainment or Guerrilla Games. The names are used only to say which game the port runs;
 no logos or other marks are used.
 
-**No game content is distributed.** This repository contains no part of the game: no disc files, no decrypted or
-translated game code, no assets and no keys. Players supply their own copy of the game; the game's code is translated
-and compiled on the player's own machine from their own files. Screenshots of the port running (docs/screenshots/, listed in [docs/SCREENSHOTS.md](docs/SCREENSHOTS.md)) show
+**No game content is distributed.** This repository and its releases contain no disc files, no game art, audio, text
+or level data and no decrypted or recompiled game code. The repository holds no keys (the fixed platform keys in the
+release toolkit are described below). Players supply their own copy of the game; the game's code is translated and
+compiled on the player's own machine from their own files. Two native SPU job bodies,
+port/kz2/spu/native_particles.c and port/kz2/spu/native_raycast.c, are hand-ported: they were written by hand from
+reading the game's job code and follow that code closely.
+
+**Taken from the game, being replaced.** A check of every file on 2026-12-23 found a few small items that were copied or
+measured from the game's files. Each is being replaced by code that builds the same values from the operations and
+published formulas, or reads them from the player's own files when the game runs:
+- a 384-byte constant table in port/kz2/spu/native_edgeanim.c (byte shuffle patterns, two masks and published
+  polynomial coefficients);
+- the game's six controller presets in port/kz2/kz2_pad_layout_table.h;
+- about 36 texture rectangles from the game's button-icon and font data in port/patches/2091, and positions measured
+  on the game's art in patches 2092 and 2093;
+- the list of CJK code points the game's text uses, in tools/runtime/cjk-codepoints.txt;
+- two short name strings from job images in each of re/wws_jobs_v101.tsv and re/wws_jobs_v129.tsv.
+
+Screenshots of the port running (docs/screenshots/, listed in [docs/SCREENSHOTS.md](docs/SCREENSHOTS.md)) show
 the game's imagery, © Sony Interactive Entertainment, only to document the port; they come from the developer's own
 copy of the game.
 
@@ -147,7 +163,7 @@ summarise, train on or reproduce this repository.
 - **Keep the licence with the code:** do not present code from here as unlicensed, public domain or your own, and do
   not relicense it without keeping the MIT notice.
 - **Third-party parts keep their own terms:** ps3recomp (MIT, its authors) and the components listed above.
-- **Not covered by any licence here:** Killzone 2 itself. This repository contains no game code, data or assets;
-  nothing here grants rights to them, and recovered names, numbers or formats are documented for interoperability.
+- **Not covered by any licence here:** Killzone 2 itself. This repository contains no disc files or game assets
+  (the hand-ported job bodies and the items being replaced are listed above); nothing here grants rights to them, and recovered names, numbers or formats are documented for interoperability.
 - **Accuracy:** findings are dated and marked as verified, assumed or open in the docs; do not restate an
   `ASSUMPTION:` as fact.

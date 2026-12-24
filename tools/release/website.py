@@ -351,7 +351,7 @@ def sections(root, problems):
                  f"<p class=\"headline\">Status: <strong>{esc(headline)}</strong></p>\n"
                  f"<p class=\"btns\"><a class=\"btn\" href=\"#status\">See the status</a><a class=\"btn alt\" "
                  f"href=\"{REPO}\">Source on GitHub</a></p>\n</div>\n"
-                 "<p class=\"note\">You need your own copy of the game. This project ships no game code, data or assets. "
+                 "<p class=\"note\">You need your own copy of the game. This project ships no disc files or game assets. "
                  "Its releases include toolkit files that hold fixed PlayStation platform keys (PS3 and PSP; see NOTICE.md).</p>\n"))
 
     # Screens, newest first. Each thumbnail is a plain link to the image; site.js turns it into the viewer.
@@ -500,9 +500,11 @@ def sections(root, problems):
     secs.append(("legal", "Legal", "No game content is distributed. The port's own code is MIT.",
         "<p>Killzone and Killzone 2 are trademarks of Sony Interactive Entertainment. This project is not affiliated "
         "with or endorsed by Sony Interactive Entertainment or Guerrilla Games; the names are used only to say which "
-        "game the port runs. No game content is distributed: no disc files, no decrypted or translated game code, no "
-        "assets. Players supply their own copy of the game; the game's code is translated and compiled on "
-        "the player's own machine from their own files.</p>\n"
+        "game the port runs. No game content is distributed: no disc files, no game art, audio, text or level data and no "
+        "decrypted or recompiled game code. Players supply their own copy of the game; the game's code is translated "
+        "and compiled on the player's own machine from their own files. Two native SPU job bodies are hand-ported: "
+        "written by hand from reading the game's job code, they follow it closely. A few small items copied from the "
+        "game are being replaced (NOTICE.md lists both).</p>\n"
         f"<p>The port's own code, tools and documentation are <a href=\"{REPO}/blob/main/LICENSE\">MIT</a>. "
         f"Third-party components and credits: <a href=\"{REPO}/blob/main/NOTICE.md\">NOTICE.md</a>.</p>\n"
         f"<p><a href=\"{REPO}/blob/main/NOTICE.md\">Notice and credits</a> · "
