@@ -41,6 +41,8 @@ static uint32_t rnd(void)
 }
 
 /* ---- copies of the loops (ps3recomp spu_helpers.h before patch 1131) ---- */
+/* lut_rest and lut_rsqest: the frest and frsqest fraction values from RPCS3's rpcs3/Emu/Cell/SPUThread.cpp (GPL-2.0),
+ * as ps3recomp carries them in runtime/spu/spu_helpers.h (its commit 9a8ac587); see NOTICE.md. */
 static const uint32_t lut_rest[32] = {0x7FFBE0, 0x7F87A6, 0x70EF72, 0x708B40, 0x638B12, 0x633AEA, 0x5792C4, 0x574AA0,
                                       0x4CCA7E, 0x4C9262, 0x430A44, 0x42D62A, 0x3A2E12, 0x39FDFA, 0x3215E4, 0x31F1D2,
                                       0x2AA9BE, 0x2A85AC, 0x23D59A, 0x23BD8E, 0x1D8576, 0x1D8576, 0x17AD5A, 0x17AD5A,

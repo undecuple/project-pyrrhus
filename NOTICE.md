@@ -78,9 +78,16 @@ Apple's Metal, QuartzCore, Foundation, CoreFoundation and AppKit frameworks are 
 
 | Source | Use | Licence |
 |---|---|---|
-| [RPCS3](https://github.com/RPCS3/rpcs3) | reference for PS3 behaviour, read only; no RPCS3 code is included | GPL-2.0, not used as code |
+| [RPCS3](https://github.com/RPCS3/rpcs3) | reference for PS3 behaviour, read only; two SPU estimate tables are carried, see the note below | GPL-2.0 |
 | [Killzone2_Blender](https://github.com/Tzeentchnet/Killzone2_Blender) by Tzeentchnet | format notes (its docs only) on the game archive, CORE payloads, skeletons and animation, each checked against our own reads before use in tools/core.py; no code is included | MIT, facts only |
 | [RPCS3 wiki](https://wiki.rpcs3.net/index.php?title=Killzone_2) | facts about the game's behaviour under emulation (settings, known issues) | CC BY-SA 4.0, facts only |
+
+**Values from RPCS3.** The 32 fraction values of the SPU's reciprocal estimate table (frest) and the 64 of its
+reciprocal square root estimate table (frsqest) come from RPCS3's rpcs3/Emu/Cell/SPUThread.cpp (GPL-2.0). ps3recomp
+carries them in runtime/spu/spu_helpers.h (spu_frest_fraction_lut, spu_frsqest_fraction_lut), added in its commit
+9a8ac587 (2026-07-05). This repository's patches 1000, 1071, 1079 and 7021 and its test tools/spu/test_r110_vec.c
+hold the same values, and each release ships them in the bundled ps3recomp toolkit. No other part of RPCS3 is
+included.
 
 Killzone and Killzone 2 are trademarks of Sony Interactive Entertainment. This project is not affiliated with or
 endorsed by Sony Interactive Entertainment or Guerrilla Games. The names are used only to say which game the port runs;
