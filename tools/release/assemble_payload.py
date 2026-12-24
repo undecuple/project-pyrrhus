@@ -154,9 +154,11 @@ FONTS = ("Rajdhani-Medium.ttf", "Rajdhani-Bold.ttf")   # KZ3's runtime notice fo
 NOTO_FONT = "NotoSans-Regular.ttf"
 NOTO_SHA256 = "063c8b2dd0a3d84c89d606a4edcb4d33e79aa323f8ee0b6ed3dc3b3ed6a24f3d"
 # Runtime an earlier change: the CJK collection behind it (Japanese, Korean, Chinese), made by tools/runtime/mkfont_cjk.py
-# from nixpkgs' noto-fonts-cjk-sans cut to tools/runtime/cjk-codepoints.txt; same pin rule (mkfont_cjk.py OUT_SHA256).
+# from nixpkgs' noto-fonts-cjk-sans cut to JIS X 0208, KS X 1001, GB 2312 and Big5; same pin rule (mkfont_cjk.py OUT_SHA256).
 CJK_FONT = "NotoSansCJK-Regular.ttc"
-CJK_SHA256 = "6dcb72425101f53db0f9e5071c5102509fa30d58d6974c60d2d2e1704685b6c5"
+CJK_SHA256 = "3e3ee963460b339967c47a7dcc2bd0c8537af5e99f94ac288810bb4f809b3145"
+CJK_MAX_BYTES = 25 << 19   # 12.5 MiB: the pinned collection (12,700,388 bytes since D88) is exempt from the 2 MiB binary
+                           # cap, not from this one
 FONT_LICENSE = ("OFL-rajdhani.txt", "licenses/Rajdhani-OFL.txt", "fonts/OFL.txt")   # installer_art.py's name -> payload names
                                                                                     # (the second sits next to the .ttf files)
 SDL3_DEST = ("runtime/SDL3.dll", "licenses/SDL3-LICENSE.txt")   # payload names: the DLL (firstrun.place_sdl3 copies it next to
@@ -324,7 +326,11 @@ def pe_x64_problem(path):
 
 
 def scrub_ship(path, rel):
-    """-> problems for one payload file: SDL3.dll gets its own gate, everything else scrub_file."""
+    """-> problems for one payload file: SDL3.dll and the pinned CJK collection get their own gates, everything else
+    scrub_file."""
+    if rel.replace("\\", "/") == "fonts/" + CJK_FONT and sha256(path) == CJK_SHA256:
+        size = os.path.getsize(path)   # the exact pinned bytes (mkfont_cjk.py OUT_SHA256): only the size cap
+        return [f"{size} bytes exceeds the CJK collection cap {CJK_MAX_BYTES}"] if size > CJK_MAX_BYTES else []
     if is_sdl3(rel):
         size = os.path.getsize(path)
         bad = pe_x64_problem(path)
@@ -418,10 +424,12 @@ def add_eboot_ver(repo, files):
 
 CENSUS_VERS = ("129", "101")
 CENSUS_DROP = ("sig16", "first_string")   # raw game bytes: the public export drops them too; the lift never reads them
+CENSUS_BLANK = "image strings:"   # cells quoting a job image's strings (reg_name2, D88): emptied, as the export does
 
 
 def add_census(repo, files):
-    """-> (files + [("re/wws_jobs_v<VER>.tsv", a temp file without CENSUS_DROP's columns)], missing). The SPU lift's
+    """-> (files + [("re/wws_jobs_v<VER>.tsv", a temp file without CENSUS_DROP's columns, CENSUS_BLANK's cells empty)],
+    missing). The SPU lift's
     image tables (kind, offset, size, names): firstrun's kz2ver.py reads <root>/re/. Same cut as
     export_public_transforms.census, so the payload carries what the public tree does."""
     import atexit
@@ -440,7 +448,8 @@ def add_census(repo, files):
         drop = {rows[0].index(c) for c in CENSUS_DROP if c in rows[0]}
         p = os.path.join(d, f"wws_jobs_v{v}.tsv")
         with open(p, "w", encoding="utf-8", newline="\n") as f:
-            f.write("\n".join("\t".join(c for i, c in enumerate(r) if i not in drop) for r in rows) + "\n")
+            f.write("\n".join("\t".join("" if c.startswith(CENSUS_BLANK) else c for i, c in enumerate(r) if i not in drop)
+                              for r in rows) + "\n")
         add.append((rel, p))
     return sorted(files + add), missing
 

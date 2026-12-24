@@ -18,6 +18,10 @@ builds the game's code from their own copy of the game. Overview: [docs/HOW-IT-W
 Status: [docs/FEATURES.md](docs/FEATURES.md), [docs/KNOWN_ISSUES.md](docs/KNOWN_ISSUES.md),
 [docs/RELEASE-CRITERIA.md](docs/RELEASE-CRITERIA.md).
 
+This static-recompilation build is frozen: 0.1.17 is its last release, and no fix or feature pull requests are taken for
+it. The repository will become the native Godot port of Killzone 2, which has no date yet
+([#149](https://github.com/undecuple/project-pyrrhus/issues/149)). Issues stay open for help with the current build.
+
 ## Repository map
 
 | Path | What it holds |

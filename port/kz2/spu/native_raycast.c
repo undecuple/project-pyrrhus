@@ -6,18 +6,18 @@
  * code chunk), r86 the ray segment in MOPP space (from at [r86], to at [r86 + 16], floats), r89 the scale state (two
  * quadwords: the offset vector, and w0 = the accumulated shift, w1 = the float scale), r91 the query, r93 the code
  * chunk number, r94 = 0xCA6C (the jump table), r95 the last rescale offset, r96 the code cache's LRU step. The
- * loop head @0xCA40 reads the opcode byte at r80 and jumps through the 108-word table at 0xCA6C (`bi $r2` @0xCA68;
+ * loop head @0xCA40 reads the opcode byte at r80 and jumps through the 108-word table at 0xCA6C (the indirect branch @0xCA68;
  * above 107: 0xCC20, an assert). The opcodes are Havok's MOPP set: 0 return, 1-4 rescale, 5-7 jumps, 8 jump32
  * (not supported: the assert), 9-11 terminal re-offsets, 12 jump to another code chunk, 13 data offset, 16-18 split
  * X/Y/Z, 19-28 splits on diagonal axes, 32-34 single split, 35-37 split with jumps, 38-40 double cut, 41-43 double cut
  * with 24-bit planes, 48-79 short terminals, 80-83 terminals (8-32 bits), 96-107 properties. Terminals call the
- * shape's leaf callback (`bisl` through the table at 0x11640), a split the ray crosses recurses (`brsl 0xC9C8`), a
- * chunk jump that misses the code cache fetches the chunk by DMA (`brsl 0x107F8`).
+ * shape's leaf callback (an indirect call through the table at 0x11640), a split the ray crosses recurses (a call to 0xC9C8),
+ * a chunk jump that misses the code cache fetches the chunk by DMA (a call to 0x107F8).
  *
  * The gate is a "computed continuation" gate on the loop head (native_gates.tsv column 7 "pc"): the native code runs
  * opcodes as long as each one's whole handler would go back to 0xCA40 without a call, a DMA or a return, then does
- * the head's dispatch for the next opcode and leaves ctx->pc at the handler the lifted code's `bi $r2` would take;
- * the gate line hops there (SPU_IB_HOP). The lifted handler runs, and its `br 0xCA40` re-enters the gate. A handler
+ * the head's dispatch for the next opcode and leaves ctx->pc at the handler the lifted code's indirect branch would take;
+ * the gate line hops there (SPU_IB_HOP). The lifted handler runs, and its branch back to 0xCA40 re-enters the gate. A handler
  * the native code does not take (any opcode not below, a split the ray crosses, a double cut the ray misses, a chunk
  * jump that misses the cache) is left whole to the lifted code: the native code decides before it changes anything.
  *
@@ -35,7 +35,7 @@
  * r2-r9 and r14. The native code keeps the four of them the handlers write (r80, r89, r93, r95) exactly, and at the
  * exit writes r2-r9 and r14 as the head computes them; the other registers the lifted handlers write as scratch (r10-
  * r13, r15-r79 and the callee-saved r81-r85, r87, r88, r90, r92, r97, all restored by the epilogue at 0xCE10) are
- * not written. Declines (the lifted head runs) when r1 is not 16-byte aligned (the rescale's cwd inserts assume it).
+ * not written. Declines (the lifted head runs) when r1 is not 16-byte aligned (the rescale's word inserts assume it).
  */
 #include "native_simd.h"
 
@@ -54,29 +54,29 @@ typedef struct {
 extern unsigned g_kz2_native_heads;
 #endif
 
-/* andi(rotqby(lqx(r80 + off), r80 + 13 + off), 255): the byte at r80 + off in the preferred word, every lane */
+/* the byte at r80 + off in the preferred word, every lane, read through its quadword as the SPU code reads it */
 static inline u128 rc_byte(const uint8_t* ls, u128 r80, int off)
 {
     return spu_andi(spu_rotqby(ldq(ls, r80._u32[0] + (uint32_t)off), spu_ai(r80, 13 + off)), 255);
 }
 /* Planes and ray coordinates reach only lane 0 of what the loop keeps (the branch words, and the clip's t, splatted
  * before it meets the ray's quadwords), and every op on them is lane-wise: they are taken as splats of the SPU's
- * lane 0. cuflt(b, 155) of a byte is the exact float b. */
+ * lane 0. A byte converted to float is exact. */
 static inline u128 rc_plane(const uint8_t* ls, u128 r80, int off)
 {
     union { float f; uint32_t u; } x;
     x.f = (float)ls[(r80._u32[0] + (uint32_t)off) & SPU_LS_MASK];
     return sp(x.u);
 }
-/* lane 0 of rotqby(lq(q), sh): bytes sh..sh+3 (mod 16) of the quadword at q & ~15 */
+/* lane 0 of the quadword at q & ~15 rotated left by sh bytes: bytes sh..sh+3 (mod 16) */
 static inline u128 rc_word(const uint8_t* ls, uint32_t q, uint32_t sh)
 {
     const uint8_t* b = ls + LSQ(q);
     return sp((uint32_t)b[sh & 15] << 24 | (uint32_t)b[(sh + 1) & 15] << 16 | (uint32_t)b[(sh + 2) & 15] << 8 |
               b[(sh + 3) & 15]);
 }
-/* the ray coordinates of the axis at byte offset o (4 x axis): rotqby(lqx(r86 + o), o) and, of the second
- * quadword, rotqby(lqd(r86 + o + 16), r86 + o) */
+/* the ray coordinates of the axis at byte offset o (4 x axis): the quadword at r86 + o rotated by o bytes and the
+ * second quadword (r86 + o + 16) rotated by r86 + o bytes */
 static inline u128 rc_from(const uint8_t* ls, uint32_t r86, u128 o) { return rc_word(ls, r86 + o._u32[0], o._u32[0]); }
 static inline u128 rc_to(const uint8_t* ls, uint32_t r86, u128 o)
 {
@@ -123,8 +123,8 @@ static int rc_splitjump(const uint8_t* ls, rc_vm* v, u128 r14)
 
 /* The double cuts' tail: 0xD2E8 (to > from) / 0xD3DC (else) reject a ray outside [r8, r5] (the lifted handler
  * returns, 0xCE10: 0 here), then 0xD300 clips the end beyond the high plane (0xE318, the end 1 - r12) and 0xD320 the
- * end below the low plane (the end r12): end = (1 - t) from + t to, t = r4 / (r4 - r3) by frest, fi and one
- * Newton step, from the quadwords as they were before either store. r6 = to, r7 = from on the axis. */
+ * end below the low plane (the end r12): end = (1 - t) from + t to, t = r4 / (r4 - r3) by a refined reciprocal
+ * estimate and one Newton step, from the quadwords as they were before either store. r6 = to, r7 = from on the axis. */
 static int rc_cut_tail(uint8_t* ls, rc_vm* v, u128 r5, u128 r6, u128 r7, u128 r8, u128 r80n)
 {
     int r12;
@@ -164,7 +164,7 @@ static int rc_cut(uint8_t* ls, rc_vm* v, u128 r14)
     const u128 from = rc_from(ls, v->r86, r7), to = rc_to(ls, v->r86, r7);
     return rc_cut_tail(ls, v, r5, to, from, r8, spu_ai(r80, 3));
 }
-/* 41-43 @0xD1F8 (double cut, 24-bit planes in the query's scale): plane = csflt(b1b2b3) [r91 + 0x40] * s.w1 -
+/* 41-43 @0xD1F8 (double cut, 24-bit planes in the query's scale): plane = float(b1b2b3) [r91 + 0x40] * s.w1 -
  * s.offset[axis], with s = the scale state at r89 */
 static int rc_cut24(uint8_t* ls, rc_vm* v, u128 r14)
 {
@@ -191,7 +191,7 @@ static int rc_rescale(uint8_t* ls, rc_vm* v, u128 r14)
     const u128 r27 = spu_cuflt(rc_byte(ls, r80, 1), 155), r26 = spu_cuflt(rc_byte(ls, r80, 2), 155);
     const u128 r8 = spu_cuflt(rc_byte(ls, r80, 3), 155);
     const u128 r5 = spu_csflt(spu_shl(spu_il(1), r14), 155), r16 = sp(r5._u32[0]);
-    u128 r95 = v->r95;   /* cwd at r1 + 0/4/8/12 with r1 16-byte aligned: the words in order */
+    u128 r95 = v->r95;   /* word inserts at r1 + 0/4/8/12 with r1 16-byte aligned: the words in order */
     r95._u32[0] = r27._u32[0];
     r95._u32[1] = r26._u32[0];
     r95._u32[2] = r8._u32[0];

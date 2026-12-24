@@ -5,7 +5,7 @@ body:
   - type: markdown
     attributes:
       value: |
-        Gameplay changes stay optional and off by default. Please check [FEATURES.md](https://github.com/undecuple/project-pyrrhus/blob/main/docs/FEATURES.md) first: it lists what is planned.
+        Gameplay changes stay optional and off by default. This static-recompilation build is frozen at 0.1.17, so new features are planned for the Godot version ([#149](https://github.com/undecuple/project-pyrrhus/issues/149)). [FEATURES.md](https://github.com/undecuple/project-pyrrhus/blob/main/docs/FEATURES.md) lists where each feature stands in this build.
   - type: textarea
     id: idea
     attributes:

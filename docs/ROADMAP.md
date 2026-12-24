@@ -1,6 +1,6 @@
 # Roadmap
 
-What is planned, in rough order. ✅ done · 🔧 in progress · 📋 planned. No dates: the order is firm, the timing is not.
+Where this build stood when it was frozen at 0.1.17, in the order it was planned. ✅ done · 🔧 started, stopped with the freeze · 📋 not started, moved to the Godot version.
 Non-original features are opt-in where they change gameplay; display and input improvements may default on.
 Where each feature of the PS3 game stands today, and the port-only features: [FEATURES.md](FEATURES.md). What is broken
 or unfinished: [KNOWN_ISSUES.md](KNOWN_ISSUES.md).
@@ -41,7 +41,7 @@ or unfinished: [KNOWN_ISSUES.md](KNOWN_ISSUES.md).
 - 🔧 Gamepads through SDL3: a DualShock 4 was played by hand, with its motion sensor; Xbox and DualSense pads are in the code, not yet tried by hand
 - 🔧 Button prompts for PlayStation 3, PlayStation 4/5, Xbox or keyboard, and an Original or Modern pad layout
 - 🔧 A Keyboard page in the main menu that saves key choices (checked in scripted runs only)
-- 🔧 **Keyboard and mouse** play: mouse look was checked in scripted runs. From v0.1.15 the game has mouse look for mounted guns and the EXO, pending gameplay testing. Other vehicles may still need a pad
+- 🔧 **Keyboard and mouse** play: mouse look was checked in scripted runs. Mouse look works on mounted guns from v0.1.15 and on the EXO from v0.1.17 (checked in scripted runs only). Other vehicles may still need a pad
 
 ## 4. Multiplayer  📋
 
@@ -52,8 +52,8 @@ or unfinished: [KNOWN_ISSUES.md](KNOWN_ISSUES.md).
 ## 5. Later  📋
 
 - 📋 Trophies, shown by the port only
-- 📋 **More renderers:** once the game works end to end on Direct3D 12, review Vulkan and OpenGL beside it
-- 📋 **Going native, after the game is playable:** replace the run-time layers step by step with native code where it pays off ([what is native today](HOW-IT-WORKS.md#what-kind-of-port-is-this))
+- 📋 **More renderers:** superseded by the Godot version ([#149](https://github.com/undecuple/project-pyrrhus/issues/149)), which draws through the Godot engine
+- 📋 **Going native:** superseded by the Godot version ([#149](https://github.com/undecuple/project-pyrrhus/issues/149)) ([what is native in this build](HOW-IT-WORKS.md#what-kind-of-port-is-this))
 
 ## Not planned
 

@@ -107,9 +107,13 @@ published formulas, or reads them from the player's own files when the game runs
   polynomial coefficients);
 - the game's six controller presets in port/kz2/kz2_pad_layout_table.h;
 - about 36 texture rectangles from the game's button-icon and font data in port/patches/2091, and positions measured
-  on the game's art in patches 2092 and 2093;
-- the list of CJK code points the game's text uses, in tools/runtime/cjk-codepoints.txt;
-- two short name strings from job images in each of re/wws_jobs_v101.tsv and re/wws_jobs_v129.tsv.
+  on the game's art in patches 2092 and 2093.
+
+Two more items were replaced on 2026-12-24: the CJK font is now cut to public character sets instead of a list of the
+code points in the game's text, and the job tables no longer quote two short name strings from job images. The
+releases published before that, up to 0.1.17, still carry them: their packages hold the CJK font cut to that list and
+the job tables with those strings, and their source archives, like this repository's history, also hold the list
+(tools/runtime/cjk-codepoints.txt).
 
 Screenshots of the port running (docs/screenshots/, listed in [docs/SCREENSHOTS.md](docs/SCREENSHOTS.md)) show
 the game's imagery, © Sony Interactive Entertainment, only to document the port; they come from the developer's own

@@ -1,8 +1,9 @@
 #!/usr/bin/env python3
 """Make the bundled CJK face for patch 6061 (D53): NotoSansCJK-Regular.ttc, Noto Sans CJK cut down to the
-characters Killzone 2's own text uses.
+characters of four public national character sets.
 
-    mkfont_cjk.py [--src NotoSansCJK-VF.otf.ttc] [--list tools/runtime/cjk-codepoints.txt] OUT.ttc [--stats]
+    mkfont_cjk.py [--src NotoSansCJK-VF.otf.ttc] OUT.ttc [--stats]
+    mkfont_cjk.py --print-set      (the code points the face keeps, one hex number per line)
 
 Source: nixpkgs' noto-fonts-cjk-sans 2.004 (SIL OFL 1.1, Adobe + Google; Reserved Font Name "Source", which no name
 here uses), the variable CFF2 collection NotoSansCJK-VF.otf.ttc (32.7 MB, pinned by SRC_SHA256; found like
@@ -18,9 +19,14 @@ The output is a collection of five faces with one shared glyph set, differing on
 to a JP, KR, SC, TC or HK glyph per face); the glyph set is the union of what the five faces map for the listed code
 points, so each face keeps its own shapes. Patch 6061 picks the face index per language.
 
-The code point list (numbers only, made by tools/runtime/cjk_codepoints.py from the game's text in all four regions'
-archives and updates) is committed; the font file is never committed: the build (tools/build-kz2.sh) and the release
-payload make it with this script, and its SHA-256 is pinned (OUT_SHA256 here; assemble_payload.py).
+The code points (D88, 2026-12-23: nothing taken from the game's text) are every character of JIS X 0208, KS X 1001,
+GB 2312 and Big5, read here from Python's own codecs (two-byte EUC-JP, EUC-KR and GB 2312 codes, Big5's lead bytes
+0xA1-0xF9), plus the whole blocks U+3000-30FF (CJK punctuation, kana) and U+FF00-FFEF (half- and full-width forms):
+20,456 code points (SET_SIZE, SET_SHA256), which cover every character the game's text in the four regions uses
+(Hangul through KS X 1001's 2,350 syllables). standard_codepoints() makes them; tools/runtime/test_mkfont_cjk.py checks the
+set against the standards and that nothing else feeds the cut. The font file is never committed: the build
+(tools/build-kz2.sh) and the release payload make it with this script, and its SHA-256 is pinned (OUT_SHA256 here;
+assemble_payload.py).
 
 Needs fontTools FONTTOOLS_VERSION (MIT; a build tool, not shipped): an importable one, else $KZ2_FONTTOOLS (its
 site-packages dir), else the flake's locked nixpkgs python3Packages.fonttools if it is in the store. cu2qu is loaded
@@ -39,12 +45,19 @@ sys.path.insert(0, HERE)
 import mkfont_noto   # noqa: E402  (nar_source_path)
 
 SRC_SHA256 = "d3d8256cdec8dbcb3552284bc6b20c734dd60c2ee9df83b5758e34807c4bac32"   # noto-fonts-cjk-sans 2.004 NotoSansCJK-VF.otf.ttc
-OUT_SHA256 = "6dcb72425101f53db0f9e5071c5102509fa30d58d6974c60d2d2e1704685b6c5"   # tools/runtime/cjk-codepoints.txt (4,751 code points)
+OUT_SHA256 = "3e3ee963460b339967c47a7dcc2bd0c8537af5e99f94ac288810bb4f809b3145"   # standard_codepoints() (20,456 code points, 12,700,388 bytes)
 FONTTOOLS_VERSION = "4.63.0"
 FACES = ("JP", "KR", "SC", "TC", "HK")
 WGHT = 400.0
 TOLERANCE = 1.0        # font units (unitsPerEm 1000)
-LIST = os.path.join(HERE, "cjk-codepoints.txt")
+# (codec, lead bytes, trail byte ranges): the two-byte codes of each national set, decoded by Python's own codecs
+STANDARD_SETS = (("euc_jp", (0xA1, 0xFE), ((0xA1, 0xFE),)),               # JIS X 0208
+                 ("euc_kr", (0xA1, 0xFE), ((0xA1, 0xFE),)),               # KS X 1001
+                 ("gb2312", (0xA1, 0xFE), ((0xA1, 0xFE),)),               # GB 2312
+                 ("big5", (0xA1, 0xF9), ((0x40, 0x7E), (0xA1, 0xFE))))    # Big5
+BLOCKS = ((0x3000, 0x30FF), (0xFF00, 0xFFEF))   # punctuation and kana, half- and full-width forms
+SET_SIZE = 20456
+SET_SHA256 = "7bcec685a5c918a0baac551ad09f3a5e3d9790b0c708c20284225e79b32811b2"   # of "%04X\n" per sorted code point (--print-set's output)
 
 
 def locked_attr(attr):
@@ -101,14 +114,34 @@ def cjk_src():
     return os.path.join(base, "share", "fonts", "opentype", "noto-cjk", "NotoSansCJK-VF.otf.ttc")
 
 
-def read_list(path):
+def standard_codepoints():
+    """-> the set of code points the face keeps: STANDARD_SETS' characters and BLOCKS (no input but Python's codecs)."""
     cps = set()
-    for line in open(path):
-        line = line.split("#")[0].strip()
-        if not line:
-            continue
-        a, _, b = line.partition("-")
-        cps.update(range(int(a, 16), int(b or a, 16) + 1))
+    for codec, (lo, hi), trails in STANDARD_SETS:
+        for lead in range(lo, hi + 1):
+            for t0, t1 in trails:
+                for trail in range(t0, t1 + 1):
+                    try:
+                        s = bytes((lead, trail)).decode(codec)
+                    except UnicodeDecodeError:
+                        continue
+                    if len(s) == 1:
+                        cps.add(ord(s))
+    for a, b in BLOCKS:
+        cps.update(range(a, b + 1))
+    return cps
+
+
+def set_text(cps):
+    return "".join(f"{c:04X}\n" for c in sorted(cps))
+
+
+def checked_codepoints():
+    cps = standard_codepoints()
+    h = hashlib.sha256(set_text(cps).encode()).hexdigest()
+    if len(cps) != SET_SIZE or h != SET_SHA256:
+        sys.exit(f"mkfont_cjk: the code point set has {len(cps)} entries, sha256 {h[:8]}... (pinned {SET_SIZE}, "
+                 f"{SET_SHA256[:8]}...): this Python's codecs differ")
     return cps
 
 
@@ -182,7 +215,9 @@ def make(src, cps, cu2qu):
     for i, tag in enumerate(FACES):
         fb = FontBuilder(src0["head"].unitsPerEm, isTTF=True)
         fb.setupGlyphOrder(names)
-        fb.setupCharacterMap({c: cmaps[i][c] for c in sorted(cps) if c in cmaps[i]})
+        # D88's set (KS X 1001's scattered Hangul) needs more format 4 segments than fit in 64 KB: fontTools then
+        # writes format 12 subtables (cellFont's stb_truetype reads format 12 in any Unicode encoding)
+        fb.setupCharacterMap({c: cmaps[i][c] for c in sorted(cps) if c in cmaps[i]}, allowFallback=True)
         fb.setupGlyf(copy.deepcopy(glyphs) if i else glyphs)
         fb.setupHorizontalMetrics(metrics)
         hh = src0["hhea"]
@@ -197,7 +232,7 @@ def make(src, cps, cu2qu):
             "trademark": nm.getDebugName(7) or "", "manufacturer": nm.getDebugName(8) or "",
             "designer": nm.getDebugName(9) or "",
             "description": "Static Regular instance of Noto Sans CJK, TrueType outlines, cut to the characters of "
-                           "Killzone 2's text for its PC port (patch 6061).",
+                           "JIS X 0208, KS X 1001, GB 2312 and Big5 for the Killzone 2 PC port (patch 6061).",
             "vendorURL": nm.getDebugName(11) or "", "designerURL": nm.getDebugName(12) or "",
             "licenseDescription": nm.getDebugName(13) or "", "licenseInfoURL": nm.getDebugName(14) or "",
         }, mac=False)
@@ -224,18 +259,19 @@ def record_bytes(gl):
 
 
 def main(argv):
-    args, src, lst, stats = list(argv), None, LIST, False
+    args, src, stats = list(argv), None, False
+    if args == ["--print-set"]:
+        sys.stdout.write(set_text(checked_codepoints()))
+        return
     while args and args[0].startswith("--"):
         if args[0] == "--src":
             src = args[1]; args = args[2:]
-        elif args[0] == "--list":
-            lst = args[1]; args = args[2:]
         elif args[0] == "--stats":
             stats = True; args = args[1:]
         else:
             break
     if len(args) != 1:
-        sys.exit("usage: mkfont_cjk.py [--src NotoSansCJK-VF.otf.ttc] [--list FILE] [--stats] OUT.ttc")
+        sys.exit("usage: mkfont_cjk.py [--src NotoSansCJK-VF.otf.ttc] [--stats] OUT.ttc | --print-set")
     cu2qu = load_fonttools()
     src = src or cjk_src()
     try:
@@ -245,7 +281,7 @@ def main(argv):
     if SRC_SHA256 and h != SRC_SHA256:
         sys.exit(f"mkfont_cjk: {src} sha256 {h[:8]}..., pinned {SRC_SHA256[:8]}...: a different noto-fonts-cjk-sans; "
                  "update SRC_SHA256 (and the output pin) on purpose")
-    cps = read_list(lst)
+    cps = checked_codepoints()
     coll, glyphs = make(src, cps, cu2qu)
     out = args[0]
     os.makedirs(os.path.dirname(os.path.abspath(out)) or ".", exist_ok=True)
@@ -254,7 +290,7 @@ def main(argv):
     os.replace(tmp, out)
     oh = hashlib.sha256(open(out, "rb").read()).hexdigest()
     print(f"mkfont_cjk: {out}: {os.path.getsize(out)} bytes, sha256 {oh[:8]}..., {len(glyphs)} glyphs, "
-          f"{len(cps)} listed code points, source sha256 {h[:8]}...")
+          f"{len(cps)} code points, source sha256 {h[:8]}...")
     if stats:
         rb = sorted((record_bytes(g)[0], record_bytes(g)[1], n) for n, g in glyphs.items())
         print(f"  largest guest records: {rb[-3:]} (bytes, points, glyph); pool 0x40000 = {0x40000}")

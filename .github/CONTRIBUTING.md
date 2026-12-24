@@ -1,10 +1,11 @@
 # Contributing
 
-Contributions are welcome: bug reports, fixes, feedback and questions, and ideas for features. Use the issue templates
-(bug report, performance report, feature request, feedback or question) or open a pull request. Pull requests and
-feature requests are welcome. A fix pull request is read by the maintainer; run the host tests and
-`tools/ps3recomp-patched.sh` yourself first (CI runs the same host tests, the patch series and a secret scan on every pull request). General recompiler fixes go
-upstream to ps3recomp (see below). Known problems are listed in [docs/KNOWN_ISSUES.md](../docs/KNOWN_ISSUES.md).
+> **This build is frozen; the port is moving to Godot.** 0.1.17 is the last release of this static-recompilation build. The next version runs in the Godot engine: built on your PC from your own disc dump, with the game's code recompiled ahead of time and nothing emulated while it runs. It is work in progress, with no date yet, and every existing release stays downloadable. Details: [#149](https://github.com/undecuple/project-pyrrhus/issues/149).
+
+Issues asking for help with 0.1.17 are welcome: bug reports, feedback and questions, through the issue templates.
+No fix or feature pull requests are taken for this build. Ideas for features go to the Godot version
+([#149](https://github.com/undecuple/project-pyrrhus/issues/149)). General recompiler fixes go upstream to ps3recomp
+(see below). Known problems are listed in [docs/KNOWN_ISSUES.md](../docs/KNOWN_ISSUES.md).
 
 ## Before you start
 

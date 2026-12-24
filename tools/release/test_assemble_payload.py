@@ -54,7 +54,8 @@ def put(root, rel, data=b"x\n"):
 
 
 PSO_HDR = struct.Struct("<6I")
-CENSUS = "kind\tfile_offset\tsig16\tsize\tfirst_string\treg_name\nelf\t0x10\t7f454c46\t{0}\tSECRETBYTES\tPhysics.X\n"
+CENSUS = ("kind\tfile_offset\tsig16\tsize\tfirst_string\treg_name\treg_name2\n"
+          "elf\t0x10\t7f454c46\t{0}\tSECRETBYTES\tPhysics.X\timage strings: SECRETNAMES\n")
 
 
 RELEASE_DIR = os.path.dirname(os.path.abspath(__file__))
@@ -297,8 +298,8 @@ def main():
               "eboot_ver.txt: the tree's EBOOT version from tools/lift.sh (1.01 constants)")
 
         cen = open(os.path.join(out, "re", "wws_jobs_v129.tsv")).read()
-        check(cen == "kind\tfile_offset\tsize\treg_name\nelf\t0x10\t129\tPhysics.X\n",
-              "census tables ship without the sig16 and first_string columns", cen)
+        check(cen == "kind\tfile_offset\tsize\treg_name\treg_name2\nelf\t0x10\t129\tPhysics.X\t\n",
+              "census tables ship without the sig16 and first_string columns and with the image-strings cell empty", cen)
 
         with open(os.path.join(out, "manifest.json"), encoding="utf-8") as f:
             man = json.load(f)
@@ -646,6 +647,28 @@ def main():
         with open(os.path.join(here, "assemble_payload.py"), encoding="utf-8") as f:
             own = f.read()
         check(not [w for w, rx in ap.TEXT_DENY if rx.search(own)], "assemble_payload.py does not trip its own scrub")
+
+        # D88: the CJK collection (about 13 MiB) passes the scrub only as the exact pinned bytes, and under its own cap
+        big = os.path.join(tmp, "cjk-big.ttc")
+        with open(big, "wb") as f:
+            f.write(b"ttcf\0\2\0\0" + bytes(ap.MAX_BINARY + 16))
+        saved = ap.CJK_SHA256
+        try:
+            ap.CJK_SHA256 = ap.sha256(big)
+            check(ap.scrub_ship(big, "fonts/NotoSansCJK-Regular.ttc") == [],
+                  "the pinned CJK collection over 2 MiB passes the scrub", "")
+            check(any("too big" in w for w in ap.scrub_ship(big, "fonts/Other.ttc")),
+                  "the same bytes under another name hit the 2 MiB binary cap", "")
+            ap.CJK_SHA256 = "0" * 64
+            check(any("too big" in w for w in ap.scrub_ship(big, "fonts/NotoSansCJK-Regular.ttc")),
+                  "a CJK collection that is not the pinned one hits the 2 MiB binary cap", "")
+            cap = ap.CJK_MAX_BYTES
+            ap.CJK_SHA256, ap.CJK_MAX_BYTES = ap.sha256(big), 1024
+            check(any("CJK collection cap" in w for w in ap.scrub_ship(big, "fonts/NotoSansCJK-Regular.ttc")),
+                  "the pinned collection over its own cap is refused", "")
+            ap.CJK_MAX_BYTES = cap
+        finally:
+            ap.CJK_SHA256 = saved
     finally:
         shutil.rmtree(tmp, ignore_errors=True)
     print(f"assemble_payload: {'PASS' if not FAILS else 'FAIL ' + ', '.join(FAILS)}")

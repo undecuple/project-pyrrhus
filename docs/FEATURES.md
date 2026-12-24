@@ -1,6 +1,8 @@
 # Feature parity
 
-How far the port is, feature by feature, against the PS3 game. Statuses: works, partial, in progress, not yet.
+> **This build is frozen; the port is moving to Godot.** 0.1.17 is the last release of this static-recompilation build. The next version runs in the Godot engine: built on your PC from your own disc dump, with the game's code recompiled ahead of time and nothing emulated while it runs. It is work in progress, with no date yet, and every existing release stays downloadable. Details: [#149](https://github.com/undecuple/project-pyrrhus/issues/149).
+
+How far the frozen 0.1.17 build got, feature by feature, against the PS3 game. Statuses: works, partial, in progress (stopped with the freeze), not yet.
 
 ## The PS3 game
 
@@ -16,7 +18,7 @@ How far the port is, feature by feature, against the PS3 game. Statuses: works, 
 | Audio | Sound and music | cellAudio, XVAG sound banks | partial |
 | Audio | Surround sound (5.1 / 7.1 output) | the PS3 outputs 5.1 and 7.1; the port mixes everything down to stereo (cellAudio opens a 2-channel Windows output and folds the 8-channel port into it) | not yet |
 | Options | Settings and controls menus |  | partial |
-| Multiplayer | Skirmish (offline bots) |  | not yet |
+| Multiplayer | Skirmish (offline bots) | one map checked | partial |
 | Multiplayer | Online Warzone | self-hosted only (the project's online rules) | not yet |
 | Other | Trophies |  | not yet |
 | Other | Debug menu as a test aid | TEST MENU (chapter/level/section/weapon select), pause-menu god/ammo | partial |

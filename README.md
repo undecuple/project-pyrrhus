@@ -15,10 +15,6 @@
 An unofficial fan port by static recompilation.</p>
 
 <p align="center">
-  <a href="https://recomplauncher.com/game/project-pyrrhus"><picture><source media="(prefers-color-scheme: dark)" srcset="https://recomplauncher.com/assets/press/launcher/badge-light.svg"><img alt="Get it on RecompLauncher" src="https://recomplauncher.com/assets/press/launcher/badge-dark.svg" height="48"></picture></a>
-</p>
-
-<p align="center">
   <a href="https://github.com/undecuple/project-pyrrhus/actions/workflows/ci.yml"><img alt="CI" src="https://img.shields.io/github/actions/workflow/status/undecuple/project-pyrrhus/ci.yml?label=CI&style=flat-square&labelColor=17130f"></a> <!-- version --><a href="https://github.com/undecuple/project-pyrrhus/releases/tag/v0.1.17"><img alt="release 0.1.17" src="https://img.shields.io/badge/release-0.1.17-b4500f?style=flat-square&labelColor=17130f"></a><!-- /version -->
   <a href="https://github.com/undecuple/project-pyrrhus/releases"><img alt="Downloads" src="https://img.shields.io/github/downloads/undecuple/project-pyrrhus/total?style=flat-square&color=b4500f&labelColor=17130f"></a>
   <a href="https://github.com/undecuple/project-pyrrhus/stargazers"><img alt="Stars" src="https://img.shields.io/github/stars/undecuple/project-pyrrhus?style=flat-square&color=b4500f&labelColor=17130f"></a>
@@ -157,7 +153,7 @@ The game's PPU and SPU code is recompiled ahead of time to native x64. The graph
 
 ## Roadmap
 
-Still to do: a steady 30 frames per second, the campaign past the first level, and 5.1 surround sound. In-session checkpoint restart was checked in one scripted section (first checkpoint, 7 reloads; reload after death untested). Reload after relaunch and RPCS3 save compatibility still need checks. Offline Skirmish was tested on one map; other maps and modes are untested. Online play remains planned. Where each stands: [roadmap](docs/ROADMAP.md) and [feature table](docs/FEATURES.md).
+Not reached in this frozen build, and planned for the Godot version instead ([#149](https://github.com/undecuple/project-pyrrhus/issues/149)): a steady 30 frames per second, the campaign past the first level, 5.1 surround sound and online play. In-session checkpoint restart was checked in one scripted section (first checkpoint, 7 reloads; reload after death untested). Reload after relaunch and RPCS3 save compatibility were not checked. Offline Skirmish was tested on one map; other maps and modes are untested. Where each stands: [roadmap](docs/ROADMAP.md) and [feature table](docs/FEATURES.md).
 
 <p align="center"><img src="assets/divider-rule.png" width="900" alt=""></p>
 

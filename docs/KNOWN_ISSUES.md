@@ -1,7 +1,7 @@
 # Known issues
 
-What is wrong or unfinished today, stated plainly. It is checked against [FEATURES.md](FEATURES.md) and the README's
-[status table](STATUS.md); where those change, this page changes with them. Last checked 2026-11-02.
+What is wrong or unfinished in the final 0.1.17 build, stated plainly. It is checked against [FEATURES.md](FEATURES.md) and the README's
+[status table](STATUS.md); where those change, this page changes with them. Last checked in full 2026-11-02; single entries were updated up to 0.1.17.
 Unless an entry says otherwise, we observed everything below on Windows x64 builds run under Proton on Linux. Numbers come from scripted runs unless an entry says hand play.
 
 On native Windows our own tests covered the installer and the first-run build, in a virtual machine without a GPU. Players have since installed and played the game on native Windows 11 (issue #13: a laptop with an RTX 4070 Laptop GPU and Intel Arc integrated graphics). Those are their reports, not our measurements.
@@ -141,7 +141,7 @@ If something does not start, see [TROUBLESHOOTING.md](TROUBLESHOOTING.md). If yo
   - A pad whose gyro reaches Windows only through a DSU (cemuhook) server can tilt for real. Examples are DS4Windows, DualSenseX, a Steam Deck or a phone DSU app. Set `dsu_port = on` (port 26760) or the server's port in `gameplay.ini`.
   - DSU is off by default and talks only to 127.0.0.1. It was tested only against a fake server on the same computer, not a real one. The direction of the tilt is not yet checked; both directions are used.
   - Not yet played through a valve or charge in the game, nor a full play-through of the second mission.
-- **Keyboard and mouse:** the game can be played with a keyboard and mouse: the mouse looks and aims, and its buttons fire and zoom by default (`keybinds.ini`). Mouse look has only been checked in scripted test runs, not yet by hand. From v0.1.15 the game has mouse look for mounted guns and the EXO (issue #124). It still needs gameplay testing. Other vehicles may still need a pad.
+- **Keyboard and mouse:** the game can be played with a keyboard and mouse: the mouse looks and aims, and its buttons fire and zoom by default (`keybinds.ini`). Mouse look has only been checked in scripted test runs, not yet by hand. Mouse look works on mounted guns from v0.1.15 and on the EXO from v0.1.17 (issue #124), checked in scripted runs only. Other vehicles may still need a pad.
 
 ## Game data and version
 

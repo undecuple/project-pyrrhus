@@ -5,22 +5,18 @@
  * turns it off and slot 79 runs, KZ2_NATIVE_JOB_VJVERT=0 turns both forms off and the lifted emitter runs).
  *
  * The job's crt0 .bss clear, the first "continue at" gate (re/spu/native_gates.tsv column 7): the WWS job crt0 that
- * 26 of the 36 job images share zeroes its .bss at every job start (@0x406C ila r3 = start, @0x4070 ila r4 = end,
- * @0x4074 clgt + brnz to the loop, which branches back to @0x407C). VertexJob's .bss is LS 0x1B980-0x288B0 (53 040
+ * 26 of the 36 job images share zeroes its .bss at every job start (@0x406C r3 = start, @0x4070 r4 = end,
+ * @0x4074 a compare and a branch to the loop, which branches back to @0x407C). VertexJob's .bss is LS 0x1B980-0x288B0 (53 040
  * bytes, 3315 quadwords: 6.6 % of the job's host samples in an earlier change's profile); the next largest is 1664 bytes. The
- * clear is no subroutine (the loop's exit is `br 0x407C`, not a return), so its gate continues at 0x407C instead of
+ * clear is no subroutine (the loop's exit is a branch to 0x407C, not a return), so its gate continues at 0x407C instead of
  * returning to r0.
  *
- *   @0x411C  hbrr            (hint, nothing)
- *   @0x4120  il    r5, 0
- *   @0x4124  stqx  r5, r3, r126        LS[(r3 + r126) & 0x3FFF0] = 0           (r126 = the image's load offset)
- *   @0x4128  ai    r3, r3, 16          every lane
- *   @0x412C  clgt  r6, r4, r3          every lane
- *   @0x4130  brnz  r6, 0x4124          on the preferred word
- *   @0x4134  br    0x407C
+ *   @0x411C-0x4134: while r3 < r4 (unsigned), a zero quadword is stored at LS (r3 + r126) & 0x3FFF0 (r126 = the
+ *   image's load offset), r3 grows by 16 in every lane, r6 = (r4 > r3) per lane and the loop repeats on the
+ *   preferred word (r5 holds the zero); then a branch to 0x407C.
  *
  * The native code leaves everything as the loop does: the quadwords zeroed, r3 advanced by 16 per store in every lane,
- * r5 = 0, r6 = clgt(r4, r3) per lane, and the gate line hops to 0x407C. It declines (the lifted loop runs) when
+ * r5 = 0, r6 = (r4 > r3, unsigned) per lane, and the gate line hops to 0x407C. It declines (the lifted loop runs) when
  * the preferred words are not start < end (the do-while's single store for start >= end, never reached from 0x4078)
  * or the range is larger than the local store. */
 #include "kz2_native_jobs.h"
@@ -52,14 +48,14 @@ static int vj_bss_411C(spu_context* ctx)   // @0x0000411C (job_00cd7180)
  * @0x598C: r3 = destination, r4 = source, r5 = bytes (preferred words), returns r3 unchanged. The SPU code:
  *   n == 0: return.
  *   both 16-byte aligned (@0x7F40): whole quadwords, then the first n & 15 bytes of the next destination quadword
- *     from the source's (@0x8070: selb with rotqmby(-1, -rest), the rest of that quadword kept).
+ *     from the source's (@0x8070: a byte-mask merge, the rest of that quadword kept).
  *   else (@0x7F70): the first destination quadword's bytes [d & 15, min(16, d & 15 + n)) from the source (shifted by
- *     rotqmby when s & 15 <= d & 15, else shufb of two source quadwords with the shift table at 0x8580 + 16 k: row k
- *     = bytes k..k+15), the other bytes kept (selb masks from shlqby/rotqmby of -1); then whole destination
- *     quadwords from source quadword pairs (shufb, table row (source & 15)); the last partial one merged as above.
+ *     a byte shift when s & 15 <= d & 15, else a byte shuffle of two source quadwords with the shift table at 0x8580 + 16 k: row k
+ *     = bytes k..k+15), the other bytes kept (byte masks); then whole destination
+ *     quadwords from source quadword pairs (shuffled by table row (source & 15)); the last partial one merged as above.
  * So the local store ends as memcpy(d, s, n) leaves it when the source quadwords it reads ([s & ~15, s + n + 31))
- * are not written by the copy, every address stays below the end of the local store (lqd/stqd wrap: masked
- * 0x3FFF0) and n is the preferred word (clgti: unsigned). The native code declines otherwise. Scratch registers are
+ * are not written by the copy, every address stays below the end of the local store (quadword loads and stores wrap: masked
+ * 0x3FFF0) and n is the preferred word (compared unsigned). The native code declines otherwise. Scratch registers are
  * not reproduced (r3 is). An earlier change proved that nothing reads them: tools/spu/live_proof.py walks from both call
  * sites through the rest of the job, its calls into the job manager (API 0x1820/0x1818 through the table at LS
  * 0x1330, the command dispatcher, the SPURS kernel entries) and the job manager after the job returns, with the call
@@ -90,17 +86,17 @@ static int vj_memcpy_7F00(spu_context* ctx)   // @0x00007F00 (job_00cd7180)
  *   2. when byte 12 of the quadword at [LS 0x84C0] + 0x9E0 is nonzero, the intensity is relit (@0x52C0): the
  *      direction through the 3x4 matrix at LS 0x8800, second-order spherical-harmonics terms with the coefficients
  *      at LS 0x1BA00-0x1BA80 (x^2 - y^2, 3 z^2 - 1), a hemisphere term clamped to [0, 1], and per the mode word at
- *      [0x84C0] + 0x9F0: 0 nothing more, 1 a distance falloff (@0x59A8: frsqest / frest refined by fi and a
+ *      [0x84C0] + 0x9F0: 0 nothing more, 1 a distance falloff (@0x59A8: reciprocal square root and reciprocal estimates, refined, and a
  *      Newton step), else a trilinear lookup in an 8x8x8 float grid at LS 0x19B00 indexed by the position relative to
  *      LS 0x1BB40 scaled by 0x1BB50 (@0x5410, the lerp @0x48E0); then the result is scaled and clamped (@0x55E0,
- *      frsqest + fi + Newton again) into the intensity used below;
+ *      the refined estimate and a Newton step again) into the intensity used below;
  *   3. the vertex is built on the stack at r1 + 0x20: position x, y, z, then per format bit 0x200 a packed 11:11:10
- *      word of r11 (cflts 2^31, rotm by the shifts at LS 0x8470, selb 0x003FF800), 0x20 the same packing of the
- *      direction, 0x10 the colour (intensity x3 and alpha clamped to [0, 1], times 255, cfltu: four bytes), 0x400
- *      the 4-byte attribute, format & 7 == 1 two texture-coordinate bytes (times 255, cfltu);
+ *      word of r11 (float to fixed point by 2^31, shifted by the amounts at LS 0x8470, merged under a mask), 0x20 the same packing of the
+ *      direction, 0x10 the colour (intensity x3 and alpha clamped to [0, 1], times 255, converted to unsigned: four bytes), 0x400
+ *      the 4-byte attribute, format & 7 == 1 two texture-coordinate bytes (times 255, converted to unsigned);
  *   4. it is appended to the 16 KB ring buffer (state at LS 0x27B80: buffer index, fill offset, EA, the two tags;
  *      buffers at LS 0x1FB80 + 16 KB index) with the job's memcpy; when a buffer fills (@0x58A0) it is put to main
- *      memory (MFC_Cmd 0x20 with its tag, interrupts disabled around the command as the SPU code does with bid/bie),
+ *      memory (MFC_Cmd 0x20 with its tag, interrupts disabled around the command as the SPU code does),
  *      the EA advances by 16 KB, the other buffer is waited for (MFC_WrTagMask = 1 << its tag, WrTagUpdate 2,
  *      RdTagStat) and the rest of the vertex is copied to its start;
  *   5. epilogue: r0 and r80-r90 reloaded from the stack, r1 restored.
@@ -108,16 +104,16 @@ static int vj_memcpy_7F00(spu_context* ctx)   // @0x00007F00 (job_00cd7180)
  * spu_frsqest, spu_fi, ... on full quadwords, as the lifted code calls them), so each value has the lifted code's
  * bits; it reads the constants from the local store as the SPU code does (LS 0x8800-0x8890 and the 0x1BA00
  * coefficients are written by the job at run time) except the three word-rotate shuffle patterns at LS 0x8400-0x8430,
- * which it applies as word moves (the pool: their hash), and it does the other shuffles (splats, cwd/cbd inserts with
+ * which it applies as word moves (the pool: their hash), and it does the other shuffles (splats, word and byte inserts with
  * the aligned stack pointer, the 11:11:10 merge) as the word and byte moves they select. It issues the same MFC channel writes and read with the
- * same values in the same order through spu_wrch / spu_rdch, and leaves int_enable as bie leaves it.
+ * same values in the same order through spu_wrch / spu_rdch, and leaves int_enable as the SPU code leaves it.
  * Slot 81 is the same code with the relight (vjf_light_52C0, vjf_lerp_48E0), the packing (vjf_pack) and the
  * colour and texture-coordinate floats through native_simd.h's wrappers, which return the helpers' bits for every
  * input (tools/spu/test_vjlight.c); its gate on 0x50F8 comes before slot 79's, so with both on slot 81 runs and with
  * slot 81 toggled off slot 79 does (the same-run A/B compares the two forms). Slot 81's flags are VJLIGHT|VJVERT
  *: with slot 81 on by default, VJVERT=0 alone still means "the lifted emitter" (both gates off), VJLIGHT=0
  * means slot 79, and an explicit 1 of either turns slot 81 on (native_flags.h rule 2).
- * ASSUMPTION (bounded): an SPU interrupt that the lifted code could take at the hops after the two bie
+ * ASSUMPTION (bounded): an SPU interrupt that the lifted code could take at the hops after the two interrupt enables
  * (0x58F4, 0x5960) is taken at the gate's return instead: the SPU itself delivers interrupts asynchronously, so a
  * later point inside the same enabled window is a timing the hardware allows; the job's interrupt handler (WWS
  * list-stall notification) does not read this routine's state.
@@ -139,11 +135,11 @@ void spu_wrch(spu_context* ctx, uint32_t channel, u128 value);
 
 #define VJ_RING 0x1FB80u
 #define VJ_STATE 0x27B80u
-#define SPL(x, k) sp((x)._u32[k])   /* rotqbyi 4k + shufb with the 0x00010203 pattern (ila 0x10203): splat word k */
+#define SPL(x, k) sp((x)._u32[k])   /* splat word k */
 
 static inline u128 L(const spu_context* c, uint32_t a) { return ldq(c->ls, a); }
 
-/* shufb x, x with the job's word-rotate patterns at LS 0x8400 / 0x8410 / 0x8420 (n = 1, 2, 3; the pool checks them):
+/* x shuffled with the job's word-rotate patterns at LS 0x8400 / 0x8410 / 0x8420 (n = 1, 2, 3; the pool checks them):
  * word k of the result is word k + n of x */
 static inline u128 rotw(u128 x, int n)
 {
@@ -152,19 +148,19 @@ static inline u128 rotw(u128 x, int n)
     return r;
 }
 
-/* shufb a, x, cwd(r1 + 4 k) with r1 16-byte aligned (the gate declines otherwise): x with word k = a's word 0 */
+/* the word insert at r1 + 4 k with r1 16-byte aligned (the gate declines otherwise): x with word k = a's word 0 */
 static inline u128 setw(u128 x, int k, uint32_t v)
 {
     x._u32[k] = v;
     return x;
 }
 
-static inline void put_byte(spu_context* c, uint32_t a, u128 v)   /* cbd + lqx/shufb/stqx: byte a <- byte 3 of word 0 */
+static inline void put_byte(spu_context* c, uint32_t a, u128 v)   /* the byte insert: byte a <- byte 3 of word 0 */
 {
     c->ls[LSM(a)] = (uint8_t)v._u32[0];
 }
 
-static inline void put_word(spu_context* c, uint32_t a, u128 v)   /* cwd + lqd/shufb/stqd: the word slot of a */
+static inline void put_word(spu_context* c, uint32_t a, u128 v)   /* the word insert: the word slot of a */
 {
     uint8_t* q = c->ls + LSQ(a) + (a & 0xC);
     const uint32_t w = v._u32[0];
@@ -291,18 +287,18 @@ static u128 vj_light_52C0(const spu_context* c, u128 r4, u128 a6, u128 a7, u128 
             const u128 r69g = spu_fm(spu_fs(a6, L(c, 0x1BB40)), L(c, 0x1BB50));
             const u128 ci = spu_cflts(r69g, 173);   /* lane-wise: lanes 0-2 are the splatted x, y, z of the SPU code */
             int32_t ix = (int32_t)ci._u32[0], iy = (int32_t)ci._u32[1], iz = (int32_t)ci._u32[2];
-            ix = ix > 7 ? 7 : ix; iy = iy > 7 ? 7 : iy; iz = iz > 7 ? 7 : iz;   /* cgti 7 + selb */
-            ix = ix > -1 ? ix : 0; iy = iy > -1 ? iy : 0; iz = iz > -1 ? iz : 0;   /* cgti -1 + and */
+            ix = ix > 7 ? 7 : ix; iy = iy > 7 ? 7 : iy; iz = iz > 7 ? 7 : iz;   /* clamp to 7 */
+            ix = ix > -1 ? ix : 0; iy = iy > -1 ? iy : 0; iz = iz > -1 ? iz : 0;   /* clamp to 0 */
             const uint32_t i0 = (uint32_t)(ix + 8 * (iy + 8 * iz));
             const uint32_t dx = ix != 7, dy = iy != 7 ? 8 : 0, dz = iz != 7 ? 64 : 0;   /* the far corner, clamped */
             const uint8_t* ls = c->ls;
-#define G(i) rdw(ls, 0x19B00u + 4u * (i))   /* lqx + rotqby: the word at that byte address */
+#define G(i) rdw(ls, 0x19B00u + 4u * (i))   /* the word at that byte address */
             u128 r3c, r4c;
             r3c._u32[0] = G(i0); r3c._u32[1] = G(i0 + dx); r3c._u32[2] = G(i0 + dy); r3c._u32[3] = G(i0 + dx + dy);
             r4c._u32[0] = G(i0 + dz); r4c._u32[1] = G(i0 + dx + dz); r4c._u32[2] = G(i0 + dy + dz);
             r4c._u32[3] = G(i0 + dx + dy + dz);
 #undef G
-            u128 fi;   /* csflt of the indices (lanes 0-2), lane 3 = 0 (the shufb with the zero register) */
+            u128 fi;   /* the indices as floats (lanes 0-2), lane 3 = 0 */
             {
                 u128 ii;
                 ii._u32[0] = (uint32_t)ix; ii._u32[1] = (uint32_t)iy; ii._u32[2] = (uint32_t)iz; ii._u32[3] = 0;
@@ -343,13 +339,14 @@ static u128 vj_light_52C0(const spu_context* c, u128 r4, u128 a6, u128 a7, u128 
 /* the relight in SSE (slot 81, KZ2_NATIVE_JOB_VJLIGHT, on by default since an earlier change). The same steps as vj_lerp_48E0 and
  * vj_light_52C0 above, in the same order, each helper call replaced by native_simd.h's wrapper of it (fm_, fa_, fs_,
  * fma_, fms_, fnms_, fcgt_: the helper's own SSE fast path inline, the helper itself for any vector it treats
- * specially, so every lane has the helper's bits) and fi(frsqest) by rsq_ (an earlier change's sk_rsq, equal to the helpers
- * on all 2^32 inputs). selb with a full-lane mask (fcgt, fsmbi 0xF / 0xFFF0, fsm of a word mask) is blendv/and; the
- * splats and word rotates are shuffles. frest + fi (the falloff mode) and the grid's cflts / csflt stay the helpers.
+ * specially, so every lane has the helper's bits) and the refined reciprocal square root estimate by rsq_ (an earlier change's sk_rsq, equal to
+ * the helpers on all 2^32 inputs). A select with a full-lane mask (a float compare, a constant lane mask or a word mask
+ * spread to lanes) is blendv/and; the splats and word rotates are shuffles. The refined reciprocal (the falloff mode)
+ * and the grid's float/integer conversions stay the helpers.
  * Host (the recorded relit calls, one core): about 61 -> 44 ns per relight (tools/spu/test_vjlight.c rec):
  * the relight is a chain of dependent float steps, so the saving is the helpers' call and conversion overhead. */
 static inline __m128 LF(const spu_context* c, uint32_t a) { return F(ldq(c->ls, a)); }
-static inline __m128 vsel(__m128 a, __m128 b, __m128 m) { return _mm_blendv_ps(a, b, m); }   /* selb, m full lanes */
+static inline __m128 vsel(__m128 a, __m128 b, __m128 m) { return _mm_blendv_ps(a, b, m); }   /* select, m full lanes */
 #define VSPL(x, k) _mm_shuffle_ps((x), (x), (k) * 0x55)
 #define VROT(x, n) _mm_shuffle_ps((x), (x), _MM_SHUFFLE(((n) + 3) & 3, ((n) + 2) & 3, ((n) + 1) & 3, (n) & 3))
 static inline uint32_t w0(__m128 x) { return (uint32_t)_mm_cvtsi128_si32(_mm_castps_si128(x)); }
@@ -373,7 +370,7 @@ static inline __m128 vjf_lerp_48E0(const spu_context* c, __m128 r3, __m128 r4, _
 static u128 vjf_light_52C0(const spu_context* c, u128 r4u, u128 a6u, u128 a7u, u128 a8u)   // @0x000052C0
 {
     const __m128 a6 = F(a6u), a7 = F(a7u), a8 = F(a8u);
-    const uint32_t r4w = r4u._u32[0], r88w = r4w + 16;   /* ai r88, r4, 16 */
+    const uint32_t r4w = r4u._u32[0], r88w = r4w + 16;   /* r88 = r4 + 16 */
     const __m128 r19 = fbits(0x3F800000u), r87 = _mm_setzero_ps(), zero = _mm_setzero_ps();
     const __m128 r73 = VSPL(a7, 0), r55 = VSPL(a7, 1), r67 = VSPL(a7, 2);
     const __m128 r72 = fm_(LF(c, 0x8800), r73);
@@ -388,7 +385,7 @@ static u128 vjf_light_52C0(const spu_context* c, u128 r4u, u128 a6u, u128 a7u, u
     const __m128 r69 = fma_(r30, fbits(0xBF800000u), r24a);
     const __m128 half = fbits(0x3F000000u);
     const u128 r27 = ldq(c->ls, 0x84B0);
-    const __m128 r25 = VROT(r70, 2);   /* rotqbyi 8 */
+    const __m128 r25 = VROT(r70, 2);   /* rotate by two words */
     const __m128 r47 = fm_(r57, r58);
     const __m128 r39 = VSPL(r57, 0), r35 = VSPL(r57, 1), r29 = VSPL(r57, 2);
     const __m128 r61 = fs_(r69, r17);
@@ -405,7 +402,7 @@ static u128 vjf_light_52C0(const spu_context* c, u128 r4u, u128 a6u, u128 a7u, u
     const __m128 r43 = fm_(r35, r35);
     const __m128 r56 = fm_(r61, r62);
     const __m128 r38 = fma_(r45, r29, r46);
-    /* ceqi r63, r68, 0 + fsm r20, r63: every lane = (word 0 of r68 == 0) */
+    /* r20: every lane = (word 0 of r68 == 0) */
     const __m128 r20 = w0(r68) == 0 ? _mm_castsi128_ps(_mm_set1_epi32(-1)) : zero;
     const __m128 r8 = fms_(r44, r29, r19);     /* 3 z^2 - 1 */
     const __m128 r40 = fa_(r41, r42);
@@ -427,10 +424,10 @@ static u128 vjf_light_52C0(const spu_context* c, u128 r4u, u128 a6u, u128 a7u, u
         if (r23._u32[0] == 1) {   /* @0x59A8: distance falloff */
             const uint32_t p = r27._u32[0];
             const __m128 r52b = LF(c, p + 0x40), r50b = LF(c, p + 0x30);
-            const __m128 r51b = _mm_castsi128_ps(_mm_setr_epi32(0, 0, 0, -1));      /* fsmbi 0xF */
-            const __m128 r43b = _mm_castsi128_ps(_mm_setr_epi32(-1, -1, -1, 0));    /* fsmbi 0xFFF0 */
+            const __m128 r51b = _mm_castsi128_ps(_mm_setr_epi32(0, 0, 0, -1));      /* lane 3 */
+            const __m128 r43b = _mm_castsi128_ps(_mm_setr_epi32(-1, -1, -1, 0));    /* lanes 0-2 */
             const __m128 r37b = LF(c, 0x8880);
-            const __m128 r53 = VROT(F(r23), 1);   /* rotqbyi 4 */
+            const __m128 r53 = VROT(F(r23), 1);   /* rotate by one word */
             const __m128 r49 = vsel(r52b, r19, r51b);
             const __m128 r47b = fs_(r52b, r50b);
             const __m128 r48b = vsel(r50b, r19, r51b);
@@ -448,7 +445,7 @@ static u128 vjf_light_52C0(const spu_context* c, u128 r4u, u128 a6u, u128 a7u, u
             const __m128 r29b = VSPL(r38b, 0);
             const __m128 r34b = VROT(r33b, 1), r9b = VROT(r33b, 2);
             const __m128 r28b = fcgt_(r29b, fbits(0x00800000u));
-            const __m128 r14b = rsq_(r29b);   /* fi(frsqest) */
+            const __m128 r14b = rsq_(r29b);   /* the refined reciprocal square root estimate */
             const __m128 r32b = fa_(r33b, r34b);
             const __m128 r15b = fa_(r32b, r9b);
             const __m128 r11b = fm_(r14b, r14b);
@@ -472,17 +469,17 @@ static u128 vjf_light_52C0(const spu_context* c, u128 r4u, u128 a6u, u128 a7u, u
             const __m128 r69g = fm_(fs_(a6, LF(c, 0x1BB40)), LF(c, 0x1BB50));
             const u128 ci = spu_cflts(U(r69g), 173);   /* lane-wise: lanes 0-2 are the splatted x, y, z of the SPU code */
             int32_t ix = (int32_t)ci._u32[0], iy = (int32_t)ci._u32[1], iz = (int32_t)ci._u32[2];
-            ix = ix > 7 ? 7 : ix; iy = iy > 7 ? 7 : iy; iz = iz > 7 ? 7 : iz;   /* cgti 7 + selb */
-            ix = ix > -1 ? ix : 0; iy = iy > -1 ? iy : 0; iz = iz > -1 ? iz : 0;   /* cgti -1 + and */
+            ix = ix > 7 ? 7 : ix; iy = iy > 7 ? 7 : iy; iz = iz > 7 ? 7 : iz;   /* clamp to 7 */
+            ix = ix > -1 ? ix : 0; iy = iy > -1 ? iy : 0; iz = iz > -1 ? iz : 0;   /* clamp to 0 */
             const uint32_t i0 = (uint32_t)(ix + 8 * (iy + 8 * iz));
             const uint32_t dx = ix != 7, dy = iy != 7 ? 8 : 0, dz = iz != 7 ? 64 : 0;   /* the far corner, clamped */
             const uint8_t* ls = c->ls;
-#define G(i) ((int)rdw(ls, 0x19B00u + 4u * (i)))   /* lqx + rotqby: the word at that byte address */
+#define G(i) ((int)rdw(ls, 0x19B00u + 4u * (i)))   /* the word at that byte address */
             const __m128 r3c = _mm_castsi128_ps(_mm_setr_epi32(G(i0), G(i0 + dx), G(i0 + dy), G(i0 + dx + dy)));
             const __m128 r4c = _mm_castsi128_ps(_mm_setr_epi32(G(i0 + dz), G(i0 + dx + dz), G(i0 + dy + dz),
                                                                G(i0 + dx + dy + dz)));
 #undef G
-            u128 fi;   /* csflt of the indices (lanes 0-2), lane 3 = 0 (the shufb with the zero register) */
+            u128 fi;   /* the indices as floats (lanes 0-2), lane 3 = 0 */
             {
                 u128 ii;
                 ii._u32[0] = (uint32_t)ix; ii._u32[1] = (uint32_t)iy; ii._u32[2] = (uint32_t)iz; ii._u32[3] = 0;
@@ -520,11 +517,11 @@ static u128 vjf_light_52C0(const spu_context* c, u128 r4u, u128 a6u, u128 a7u, u
     return U(vsel(zero, fm_(r73e, r74e), r88ce));
 }
 
-/* @0x5850 / @0x57F8: the 11:11:10 packing (cflts 2^31, rotm by the shifts at LS 0x8470, two shuffles, selb) */
+/* @0x5850 / @0x57F8: the 11:11:10 packing (float to fixed point by 2^31, shifted by the amounts at LS 0x8470, two shuffles, a masked merge) */
 static inline u128 vj_pack(const spu_context* c, u128 v)
 {
     const u128 r62 = spu_rotm(spu_cflts(spu_fm(v, L(c, 0x8460)), 142), L(c, 0x8470));
-    /* shufb 0x08090203 / 0x04050607 + selb 0x003FF800: word 0 only is stored */
+    /* the two shuffles and the masked merge: word 0 only is stored */
     const uint32_t lo = (r62._u32[2] & 0xFFFF0000u) | (r62._u32[0] & 0xFFFFu);
     return sp((lo & ~0x003FF800u) | (r62._u32[1] & 0x003FF800u));
 }
@@ -564,7 +561,7 @@ static inline __attribute__((always_inline)) int vj_vertex_impl(spu_context* ctx
     const uint32_t f = r1._u32[0];
     u128 r12 = a8;
     {
-        /* rotqbyi 9 + ceqbi 0 + xsbh + brhz: relight when byte 12 of the quadword is nonzero */
+        /* relight when byte 12 of the quadword is nonzero */
         if (c->ls[LSQ(r4._u32[0] + 0x9E0) + 12] != 0)
             r12 = fast ? vjf_light_52C0(c, r4, a6, a7, a8) : vj_light_52C0(c, r4, a6, a7, a8, r1);
     }
@@ -577,7 +574,7 @@ static inline __attribute__((always_inline)) int vj_vertex_impl(spu_context* ctx
     const u128 r19 = q;
     const u128 r16 = spu_rotqbyi(L(c, a3._u32[0]), 8);
     u128 r9;
-    if (fast) {   /* clamp_ = the fcgt + selb pairs; selb with fsmbi 0xF = word 3 from the splatted a8 word 3 */
+    if (fast) {   /* clamp_ = the compare-and-select pairs; the lane 3 select = word 3 from the splatted a8 word 3 */
         r9 = setw(U(clamp_(F(r12), F(one))), 3, a8._u32[3]);
     } else {
         const u128 r47 = spu_selb(r12, one, spu_fcgt(r12, one));
@@ -596,7 +593,7 @@ static inline __attribute__((always_inline)) int vj_vertex_impl(spu_context* ctx
     }
     if (spu_andi(r16, 16)._u32[0]) {   /* @0x5748: the colour bytes, stored in the order 2, 1, 0, 3 */
         u128 b0, b1, b2, b3;
-        if (fast) {   /* clamp_ is the fcgt + selb pair twice; cfltu_ is lane-wise, so one call gives the four bytes */
+        if (fast) {   /* clamp_ is the compare-and-select pair twice; cfltu_ is lane-wise, so one call gives the four bytes */
             const __m128i b = cfltu_(fm_(clamp_(F(r9), F(one)), fbits(0x437F0000u)), 173);
             b0 = sp((uint32_t)_mm_cvtsi128_si32(b)); b1 = sp((uint32_t)_mm_extract_epi32(b, 1));
             b2 = sp((uint32_t)_mm_extract_epi32(b, 2)); b3 = sp((uint32_t)_mm_extract_epi32(b, 3));
@@ -634,7 +631,7 @@ static inline __attribute__((always_inline)) int vj_vertex_impl(spu_context* ctx
             r61 = spu_cfltu(spu_fm(SPL(a9, 1), t255), 173);
         }
         put_byte(c, r15, r65);
-        put_byte(c, r15 + 1, r61);   /* lqx/stqx at r15 + r10, r10 = format & 7 = 1 */
+        put_byte(c, r15 + 1, r61);   /* at r15 + r10, r10 = format & 7 = 1 */
         r15 += 2;
     }
     /* @0x5210: append to the ring */
@@ -656,13 +653,13 @@ static inline __attribute__((always_inline)) int vj_vertex_impl(spu_context* ctx
         if (spu_ceq(r8, r87)._u32[0]) {   /* @0x58A0: the buffer is full: put it, wait for the other one */
             const u128 r46 = spu_a(spu_shli(r5, 2), r85);
             const u128 r39 = spu_rotqby(L(c, r46._u32[0] + 12), spu_ai(r46, 12));
-            c->int_enable = 0;   /* bid */
+            c->int_enable = 0;   /* interrupts disabled */
             spu_wrch(c, MFC_LSA, spu_a(spu_shli(r5, 14), r83));
             spu_wrch(c, MFC_EAL, spu_rotqbyi(r5, 8));
             spu_wrch(c, MFC_Size, r8);
             spu_wrch(c, MFC_TagID, r39);
             spu_wrch(c, MFC_Cmd, sp(32));
-            c->int_enable = 1;   /* bie */
+            c->int_enable = 1;   /* interrupts enabled */
             const u128 r11 = L(c, VJ_STATE);
             const u128 r34 = setw(r11, 2, r11._u32[2] + r8._u32[0]);
             const u128 r33 = spu_andi(spu_ai(r34, 1), 1);
@@ -671,11 +668,11 @@ static inline __attribute__((always_inline)) int vj_vertex_impl(spu_context* ctx
             stq(c->ls, VJ_STATE, r31);
             const u128 r28 = spu_rotqby(L(c, r30._u32[0] + 12), spu_ai(r30, 12));
             const u128 r20 = spu_shl(sp(1), r28);
-            c->int_enable = 0;   /* bid */
+            c->int_enable = 0;   /* interrupts disabled */
             spu_wrch(c, MFC_WrTagMask, r20);
             spu_wrch(c, MFC_WrTagUpdate, sp(2));
             (void)spu_rdch(c, MFC_RdTagStat);
-            c->int_enable = 1;   /* bie */
+            c->int_enable = 1;   /* interrupts enabled */
             const u128 r77 = L(c, VJ_STATE);
             const u128 r80 = spu_sf(r81b, r82);
             const u128 r4b = spu_a(r4s, r81b);
@@ -697,18 +694,19 @@ static int vj_vertex_50F8(spu_context* ctx) { return vj_vertex_impl(ctx, 0); }  
 static int vj_vertex_light(spu_context* ctx) { return vj_vertex_impl(ctx, 1); }   // @0x000050F8 (job_00cd7180)
 
 /* the main loop's block @0x6918-0x6C1C (slot 85, KZ2_NATIVE_JOB_VJNORM, a "continue at" gate to 0x6C1C;
- * off by default). Entered from 0x6614 (brhnz r3) once per particle quad: r89 is the particle's position, r42 and
+ * off by default). Entered from 0x6614 (a branch on r3) once per particle quad: r89 is the particle's position, r42 and
  * r39-r41 four corner positions, r90 the quad's four texture coordinates, r82 the centre, r93 the emitter state
  * (word 2 of [r93 + 0x9E0] a blend factor), r1 the stack frame. It
  *   - writes the four corner (u, v, 0, 0) quadwords at r1 + 0xC0..0xF0: (t0, t1), (t2, t1), (t2, t3), (t0, t3), each
- *     word put in with cwd + shufb into the old quadword and words 2, 3 cleared the same way;
+ *     word inserted into the old quadword and words 2, 3 cleared the same way;
  *   - normalises the four corner directions (corner - position: squared length summed in word 0 by the rotations at LS
- *     0x8400/0x8410, frsqest + fi + one Newton step with 0.5 and 1.0), masks word 3 (fsmbi 0xFFF0), subtracts the
- *     centre, blends with the factor back towards it (fma (d - c) f + c), normalises again and stores the four normals
+ *     0x8400/0x8410, a refined reciprocal square root estimate and one Newton step with 0.5 and 1.0), masks word 3, subtracts the
+ *     centre, blends with the factor back towards it ((d - c) f + c, fused), normalises again and stores the four normals
  *     at r1 + 0x80..0xB0;
- *   - and r23 = cgti([LS 0x1B980], 0), which the code after the block tests.
+ *   - and r23 = ([LS 0x1B980] > 0, signed, per lane), which the code after the block tests.
  * The native code runs the block's 190 instructions in program order on host registers (native_simd.h's wrappers for
- * the float operations, the runtime's own helpers for frsqest, fi, the shuffles, cwd, fsmbi), keeps the loads and
+ * the float operations, the runtime's own helpers for the reciprocal square root estimate and its refinement, the shuffles, the word
+ * inserts and the lane masks), keeps the loads and
  * stores in their order (r1 + 0x80..0xF0 and r93 + 0x9E0 are not assumed apart) and writes back the final value of
  * every one of the 84 registers the block writes, so the state at 0x6C1C is the lifted one with no liveness proof.
  * The lifted function was 6 800 x86 instructions (every operand through ctx->gpr); spu 33's profile put it at 7.8 % of

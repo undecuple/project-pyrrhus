@@ -6,8 +6,8 @@ https://openfontlicense.org
 
 (Killzone 2 PC port: fonts\NotoSansCJK-Regular.ttc is made from Noto Sans CJK 2.004 (nixpkgs' noto-fonts-cjk-sans
 2.004, NotoSansCJK-VF.otf.ttc) by tools/runtime/mkfont_cjk.py: the Regular instance (wght 400) of its five faces
-(JP, KR, SC, TC, HK), outlines converted to TrueType quadratics, cut to the characters of the game's text
-(tools/runtime/cjk-codepoints.txt); the layout tables are removed. It is a Modified Version under this licence;
+(JP, KR, SC, TC, HK), outlines converted to TrueType quadratics, cut to the characters of JIS X 0208, KS X 1001,
+GB 2312 and Big5 plus two Unicode blocks; the layout tables are removed. It is a Modified Version under this licence;
 no Reserved Font Name is used in its names.)
 
 

@@ -1,7 +1,7 @@
 # Accessibility
 
-What the port offers today to adjust how the game is played, seen and read. Facts only: where something is missing,
-this page says so. Last checked 2026-11-02; see also [KNOWN_ISSUES.md](KNOWN_ISSUES.md). The installer and portable zip are
+What the final 0.1.17 build offers to adjust how the game is played, seen and read. Facts only: where something is missing,
+this page says so. Last checked in full 2026-11-02, edited up to 0.1.17; see also [KNOWN_ISSUES.md](KNOWN_ISSUES.md). The installer and portable zip are
 early, experimental releases; the installer and Start menu entries below belong to the installer.
 
 ## Controls

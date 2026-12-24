@@ -2,7 +2,7 @@ kind	file_offset	ea	size	span	fp_span	standalone	header	reg_name	reg_name2	ppu_r
 elf	0x00c32a80	0xC42A80	93880	93880	0x62B78CBFCB30429A	1		Physics.Integrate	hkpIntegrate	0x4e9e00	0x4e9d78
 elf	0x00c49980	0xC59980	149088	149088	0x9A64B2C4D47F1E8B	1		Physics.Collide	hkpCollide	0x4e9e38	0x4e9d78
 elf	0x00c6e000	0xC7E000	147380	147380	0x392E02C826CCD1BB	1		Physics.CollisionQuery	hkpCollisionQuery	0x4e9e84	0x4e9d78
-elf	0x00c92000	0xCA2000	39232	39232	0x761E4A3561A52357	1		(no PPU ref) animation sampling task	image strings: LtSpuAnim StSampleAnimation TtSample Job		
+elf	0x00c92000	0xCA2000	39232	39232	0x761E4A3561A52357	1		(no PPU ref) animation sampling task			
 elf	0x00c9b980	0xCAB980	97136	97136	0x20729B268B357722	1		Physics.KdTree	KdTreeSpu	0x4e9ec4	0x4e9d78
 elf	0x00cb3500	0xCC3500	39560	39560	0x40595ED6E862B49D	1		Misc.Decompression	edgezlib_inflate_task	0x34ad0,0x3bce68	0x34ac0,0x3bce10
 job	0x00cbd000	0xCCD000	9408	9408	0x54475871063B0E6F	1	entry=0x30 base=0x4000 flags=0x5	Gfx.DecalUpdate	DecalUpdateSPU	0x458ed0	0x458ea8
@@ -15,7 +15,7 @@ job	0x00ceef00	0xCFEF00	5680	5680	0x46647610102C5CB0	1	entry=0x30 base=0x4000 fl
 elf	0x00cf0580	0xD00580	68820	68820	0x8B878C21055EBDC0	1		Gfx.PB.Forward	ForwardRenderingSPU	0x53ff30	0x53fed8
 elf	0x00d01280	0xD11280	65368	65368	0x02A6281DAFB66DC2	1		Gfx.PB.Geometry	GeometryRenderingSPU	0x53ff84	0x53fed8
 elf	0x00d11200	0xD21200	106716	106716	0xF9B577F31295C33C	1		Gfx.PB.Lights	DeferredRenderingLightsSPU	0x515b9c	0x515960
-elf	0x00d2b300	0xD3B300	24544	24544	0x5CEC1ADD05693484	1		(no PPU ref) unnamed task	image strings: SPUNAME imogen/PS3.SNC.SubmissionNoEH libdma libatomic		
+elf	0x00d2b300	0xD3B300	24544	24544	0x5CEC1ADD05693484	1		(no PPU ref) unnamed task			
 elf	0x00d31300	0xD41300	13792	13792	0xECAD2356607E5281	1		Gfx.PB.DeferredSchedule	DeferredRenderingSPU	0x53feec	0x53fed8
 job	0x00d34900	0xD44900	6576	6576	0x41991324147FA0F8	1	entry=0x30 base=0x4000 flags=0x5	Gfx.Post.Zero	PostZeroSPU	0x5406ac	0x53fed8
 job	0x00d36300	0xD46300	8880	8880	0x2E657E28C87A5840	1	entry=0x30 base=0x4000 flags=0x5	Gfx.Post.GrainWeight	PostGrainWeightSPU	0x540490	0x53fed8

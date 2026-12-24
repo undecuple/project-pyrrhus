@@ -21,8 +21,8 @@ recompilation with a runtime layer, plus native replacements where they matter. 
 It is not a decompilation: the game's logic is the recompiled original, not rewritten source, and the repository
 holds none of it (everything is built on your PC from your own copy). Ahead-of-time recompilation is not faster by
 itself; what it gives is a single PC program, hooks for fixes and PC features, and no emulator to set up. The plan
-after the game is playable is to replace the run-time layers with native code step by step where it pays off: more
-native SPU jobs first ([roadmap](ROADMAP.md)).
+to replace the run-time layers with native code step by step stopped with the freeze; the Godot version
+([#149](https://github.com/undecuple/project-pyrrhus/issues/149)) is the native route.
 
 Building it yourself: [BUILDING.md](BUILDING.md). Known problems: [KNOWN_ISSUES.md](KNOWN_ISSUES.md).
 

@@ -20,7 +20,6 @@
     {"label": "Screenshots", "url": "https://github.com/undecuple/project-pyrrhus/blob/main/docs/SCREENSHOTS.md"},
     {"label": "Releases", "url": "https://github.com/undecuple/project-pyrrhus/releases"}
   ],
-  "help": ["Testing on real Windows with NVIDIA GPUs", "Testing with real PlayStation and Xbox pads", "Speed: the first level ran at 23.3 frames per second in one scripted run (PS3: 30)"],
   "tags": ["cell", "spurs", "d3d12"],
-  "notes": "Needs your own copy of the game (disc dump, the 1.29 update and its decrypted EBOOT); the build happens on your PC. Partly playable: the first level is drawn and can be played with a pad; a scripted run gives about 23 frames per second (PS3: 30), and hand play is not measured."
+  "notes": "This static-recompilation build is frozen: 0.1.17 is its last release, and the port is moving to the Godot engine (issue #149, no date yet). Needs your own copy of the game (disc dump, the 1.29 update and its decrypted EBOOT); the build happens on your PC. Partly playable: the first level is drawn and can be played with a pad; a scripted run gives about 23 frames per second (PS3: 30), and hand play is not measured."
 }

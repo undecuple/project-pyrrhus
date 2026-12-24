@@ -427,7 +427,7 @@ def sections(root, problems):
     w.append(more(f"{REPO}/blob/main/CHANGELOG.md", "The whole changelog"))
     secs.append(("news", "News", "The newest release notes, newest first.", "".join(w)))
 
-    # Progress: the changelog box and the objectives (next features still open).
+    # Progress: the changelog box and the objectives the frozen build did not reach.
     w = ["<section id=\"changelog\" class=\"promo term\">\n<h3>Changelog</h3>\n<ul class=\"clog\">\n"]
     log = changelog(root)
     for d, v, t in log:
@@ -439,9 +439,9 @@ def sections(root, problems):
     for f, st in todo(rows):
         w.append(f"<li class=\"o-{STATUS_CLASS[st]}\"><span class=\"box\" aria-hidden=\"true\"></span>{esc(f)} "
                  f"<em>({esc(LABEL[st].lower())})</em></li>\n")
-    w.append(f"</ul>\n<p class=\"small\">The next game features still open; all of them: <a href=\"{REPO}/blob/main/docs/"
+    w.append(f"</ul>\n<p class=\"small\">Not reached in the frozen build; planned for the Godot version. All features: <a href=\"{REPO}/blob/main/docs/"
              "FEATURES.md\">FEATURES.md</a>.</p>\n</section>\n")
-    secs.append(("progress", "Progress", "The newest changelog items and the objectives still open.", "".join(w)))
+    secs.append(("progress", "Progress", "The newest changelog items and the objectives the frozen build did not reach.", "".join(w)))
 
     # Install: the version and download block.
     secs.append(("install", "Install", "The installer or the portable zip, built on your PC from your own copy.",

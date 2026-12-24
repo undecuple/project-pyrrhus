@@ -1,5 +1,7 @@
 # Installing
 
+> **This build is frozen; the port is moving to Godot.** 0.1.17 is the last release of this static-recompilation build. The next version runs in the Godot engine: built on your PC from your own disc dump, with the game's code recompiled ahead of time and nothing emulated while it runs. It is work in progress, with no date yet, and every existing release stays downloadable. Details: [#149](https://github.com/undecuple/project-pyrrhus/issues/149).
+
 This page takes you from the download to a running game. Each step says what you should see afterwards. If a step fails, go to [TROUBLESHOOTING.md](TROUBLESHOOTING.md).
 
 **Latest release <!-- version -->[v0.1.17](https://github.com/undecuple/project-pyrrhus/releases/tag/v0.1.17)<!-- /version -->.** It is partly playable. The first level can be played with a pad. A scripted run gives about 23 frames per second, and the PS3 gives 30. Hand play is not measured. The rest of the campaign has not been tried. What changed in each version: [CHANGELOG.md](../CHANGELOG.md).
@@ -31,4 +33,4 @@ A worked example with RPCS3 on one drive and the ISO on another, and common ques
 
 - **Settings.** The first start creates `gameplay.ini` (aim assist, crouch and cover toggle, motion, mouse) with its defaults next to `keybinds.ini`. The folder is `%APPDATA%\Project Pyrrhus`, or, in the portable zip, the folder with `kz2.exe`. An existing file is never changed.
 - **Pads.** If a pad is not seen, see [TROUBLESHOOTING.md](TROUBLESHOOTING.md). Only the DualShock 4 has been hand-tested. Other pads are untested.
-- **Releases.** A first release that calls itself playable waits for the conditions in [RELEASE-CRITERIA.md](RELEASE-CRITERIA.md). Until then every release is an early, experimental preview (GitHub pre-releases up to 0.1.13, full GitHub releases from 0.1.14). There is no date for it.
+- **Releases.** 0.1.17 is the last release of this build, and it did not meet the conditions in [RELEASE-CRITERIA.md](RELEASE-CRITERIA.md) for a release that calls itself playable. Every release of it was an early, experimental preview (GitHub pre-releases up to 0.1.13, full GitHub releases from 0.1.14). A playable release is planned for the Godot version, with no date ([#149](https://github.com/undecuple/project-pyrrhus/issues/149)).

@@ -1,6 +1,6 @@
 # Security policy
 
-This project is a work-in-progress PC port with no release yet. Security fixes go to the latest `main`; there are no release branches.
+This project is a work-in-progress PC port. Its static-recompilation build is frozen: 0.1.17 is its last release ([#149](https://github.com/undecuple/project-pyrrhus/issues/149)). The frozen build gets no fixes, security fixes included; reports are still welcome, and what they find is carried into the Godot version. There are no release branches.
 
 ## Reporting a vulnerability
 
